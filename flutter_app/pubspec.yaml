@@ -1,0 +1,30 @@
+name: flutter_apptubesiot
+description: "Aplikasi Monitoring & Prediksi Kualitas Udara Dalam Ruangan (ESP32 + MQTT + LightGBM AI)."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  mqtt_client: ^10.14.0
+  fl_chart: ">=0.69.0 <2.0.0"
+  flutter_local_notifications: ">=18.0.0 <20.0.0"
+  drift: ">=2.20.0 <3.0.0"
+  drift_flutter: ">=0.2.0 <1.0.0"
+  path_provider: ^2.1.5
+  flutter_secure_storage: ">=9.2.0 <11.0.0"
+  dio: ^5.7.0
+  intl: ">=0.19.0 <1.0.0"
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
