@@ -1,0 +1,73 @@
+parameter,horizon_h,model,mae,rmse,mape_pct,picp_80_pct
+eco2,1,Persistence,187.657,300.217,13.46,
+eco2,1,Seasonal Naive (24h),291.15,508.081,20.13,
+eco2,1,Random Forest,104.277,182.977,6.5,
+eco2,1,LightGBM (P50),107.39,192.675,6.88,63.3
+eco2,2,Persistence,358.606,536.4,25.35,
+eco2,2,Seasonal Naive (24h),291.15,508.081,20.13,
+eco2,2,Random Forest,137.931,239.453,8.14,
+eco2,2,LightGBM (P50),154.256,266.647,10.03,63.48
+eco2,3,Persistence,500.676,717.032,34.62,
+eco2,3,Seasonal Naive (24h),291.15,508.081,20.13,
+eco2,3,Random Forest,180.121,308.146,10.77,
+eco2,3,LightGBM (P50),204.298,342.604,13.32,60.87
+eco2,4,Persistence,608.44,851.544,40.77,
+eco2,4,Seasonal Naive (24h),291.15,508.081,20.13,
+eco2,4,Random Forest,222.884,386.827,13.64,
+eco2,4,LightGBM (P50),219.734,378.03,13.82,57.57
+eco2,5,Persistence,696.516,949.542,46.66,
+eco2,5,Seasonal Naive (24h),291.15,508.081,20.13,
+eco2,5,Random Forest,230.672,383.563,14.04,
+eco2,5,LightGBM (P50),222.328,373.175,14.1,54.43
+eco2,6,Persistence,791.505,1022.988,54.27,
+eco2,6,Seasonal Naive (24h),291.15,508.081,20.13,
+eco2,6,Random Forest,223.736,372.035,14.08,
+eco2,6,LightGBM (P50),225.586,375.001,14.28,54.09
+tvoc,1,Persistence,36.67,68.404,22.13,
+tvoc,1,Seasonal Naive (24h),45.763,78.623,31.13,
+tvoc,1,Random Forest,33.187,54.876,22.83,
+tvoc,1,LightGBM (P50),25.371,54.914,14.07,65.22
+tvoc,2,Persistence,55.523,89.764,38.6,
+tvoc,2,Seasonal Naive (24h),45.763,78.623,31.13,
+tvoc,2,Random Forest,45.369,65.274,34.39,
+tvoc,2,LightGBM (P50),33.406,61.847,19.78,58.43
+tvoc,3,Persistence,65.198,100.395,47.9,
+tvoc,3,Seasonal Naive (24h),45.763,78.623,31.13,
+tvoc,3,Random Forest,45.741,65.675,34.73,
+tvoc,3,LightGBM (P50),35.553,62.883,21.84,58.78
+tvoc,4,Persistence,68.857,104.499,51.64,
+tvoc,4,Seasonal Naive (24h),45.763,78.623,31.13,
+tvoc,4,Random Forest,45.338,65.646,35.15,
+tvoc,4,LightGBM (P50),35.288,63.843,21.06,57.04
+tvoc,5,Persistence,72.291,104.91,54.24,
+tvoc,5,Seasonal Naive (24h),45.763,78.623,31.13,
+tvoc,5,Random Forest,43.451,64.78,32.87,
+tvoc,5,LightGBM (P50),35.694,63.194,21.89,58.09
+tvoc,6,Persistence,76.298,106.916,58.2,
+tvoc,6,Seasonal Naive (24h),45.763,78.623,31.13,
+tvoc,6,Random Forest,44.049,64.215,32.6,
+tvoc,6,LightGBM (P50),35.895,62.989,22.35,57.91
+dust,1,Persistence,3.9,6.935,15.13,
+dust,1,Seasonal Naive (24h),4.749,8.07,19.05,
+dust,1,Random Forest,2.9,5.083,11.13,
+dust,1,LightGBM (P50),2.544,5.236,8.85,70.09
+dust,2,Persistence,5.864,9.277,24.49,
+dust,2,Seasonal Naive (24h),4.749,8.07,19.05,
+dust,2,Random Forest,3.855,6.106,15.57,
+dust,2,LightGBM (P50),3.051,5.75,10.91,62.26
+dust,3,Persistence,6.718,10.041,28.59,
+dust,3,Seasonal Naive (24h),4.749,8.07,19.05,
+dust,3,Random Forest,4.044,6.374,16.8,
+dust,3,LightGBM (P50),3.322,6.034,12.14,59.65
+dust,4,Persistence,7.283,10.456,30.9,
+dust,4,Seasonal Naive (24h),4.749,8.07,19.05,
+dust,4,Random Forest,4.017,6.222,16.91,
+dust,4,LightGBM (P50),3.418,6.019,12.7,59.65
+dust,5,Persistence,7.714,10.67,33.54,
+dust,5,Seasonal Naive (24h),4.749,8.07,19.05,
+dust,5,Random Forest,3.744,5.932,15.39,
+dust,5,LightGBM (P50),3.378,6.037,12.4,60.35
+dust,6,Persistence,8.21,11.209,36.47,
+dust,6,Seasonal Naive (24h),4.749,8.07,19.05,
+dust,6,Random Forest,3.717,5.846,15.03,
+dust,6,LightGBM (P50),3.302,5.96,11.96,63.3

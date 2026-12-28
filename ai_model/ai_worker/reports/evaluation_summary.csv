@@ -1,0 +1,13 @@
+parameter,model,mae,rmse,mape_pct,picp_80_pct
+dust,LightGBM (P50),3.169,5.839,11.49,62.55
+dust,Persistence,6.615,9.765,28.19,
+dust,Random Forest,3.713,5.927,15.14,
+dust,Seasonal Naive (24h),4.749,8.07,19.05,
+eco2,LightGBM (P50),188.932,321.355,12.07,58.96
+eco2,Persistence,523.9,729.62,35.85,
+eco2,Random Forest,183.27,312.167,11.2,
+eco2,Seasonal Naive (24h),291.15,508.081,20.13,
+tvoc,LightGBM (P50),33.534,61.612,20.17,59.24
+tvoc,Persistence,62.473,95.815,45.45,
+tvoc,Random Forest,42.856,63.411,32.1,
+tvoc,Seasonal Naive (24h),45.763,78.623,31.13,

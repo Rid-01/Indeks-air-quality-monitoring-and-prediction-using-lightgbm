@@ -1,0 +1,42 @@
+{
+  "version": 19,
+  "updated_at": "2026-12-24T16:59:54Z",
+  "scale_name": "Internal IAQ Scale (Non-ISPU)",
+  "colors": {
+    "Baik": "#22C55E",
+    "Sedang": "#EAB308",
+    "Buruk": "#EF4444"
+  },
+  "hysteresis": {
+    "eco2_ppm": 50.0,
+    "tvoc_ppb": 20.0,
+    "dust_ugm3": 3.0,
+    "aqi_uba": 0
+  },
+  "parameters": {
+    "eco2_ppm": {
+      "label": "eCO2",
+      "unit": "ppm",
+      "good_max": 1000.0,
+      "moderate_max": 1500.0
+    },
+    "tvoc_ppb": {
+      "label": "TVOC",
+      "unit": "ppb",
+      "good_max": 220.0,
+      "moderate_max": 660.0
+    },
+    "dust_ugm3": {
+      "label": "Indeks Debu (estimasi)",
+      "unit": "µg/m³ est.",
+      "good_max": 35.0,
+      "moderate_max": 75.0
+    },
+    "aqi_uba": {
+      "label": "AQI-UBA (ENS160)",
+      "unit": "level (1-5)",
+      "good_max": 2,
+      "moderate_max": 3
+    }
+  }
+}

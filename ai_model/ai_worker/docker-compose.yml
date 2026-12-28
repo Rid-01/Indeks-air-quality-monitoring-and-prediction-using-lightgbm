@@ -1,0 +1,18 @@
+services:
+  iaq-ai-worker:
+    build:
+      context: ..
+      dockerfile: ai_worker/Dockerfile
+    container_name: iaq_ai_worker
+    env_file:
+      - .env
+    environment:
+      - THRESHOLDS_PATH=/config/thresholds.json
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./reports:/app/reports
+      - ../config:/config
+    restart: unless-stopped
