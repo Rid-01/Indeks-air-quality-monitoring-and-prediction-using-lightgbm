@@ -70,8 +70,8 @@ def test_warmup_exclusion_and_cold_start() -> None:
         assert len(fc.horizons) == 6
         for h_item in fc.horizons:
             assert h_item.eco2.p10 <= h_item.eco2.p50 <= h_item.eco2.p90
-            assert h_item.tvoc.p10 <= h_item.tvoc.p50 <= h_item.tvoc.p90
             assert h_item.dust.p10 <= h_item.dust.p50 <= h_item.dust.p90
+            assert "tvoc" not in h_item.model_dump()
         # Pre-trained transfer must NOT create a model for the new device
         assert svc.load_bundle_for_device("sim-cold") is None
 
@@ -87,7 +87,6 @@ def test_warmup_exclusion_and_cold_start() -> None:
                 **r,
                 "valid": True,
                 "eco2_ppm": 525.0,
-                "tvoc_ppb": 86.0,
                 "dust_ugm3": 6.9,
             }
             for r in short_records
@@ -109,7 +108,6 @@ def test_warmup_exclusion_and_cold_start() -> None:
         )
         for h_item in fc_short.horizons:
             assert h_item.eco2.p10 <= h_item.eco2.p50 <= h_item.eco2.p90
-            assert h_item.tvoc.p10 <= h_item.tvoc.p50 <= h_item.tvoc.p90
             assert h_item.dust.p10 <= h_item.dust.p50 <= h_item.dust.p90
 
         # Verify explicit cold-start baseline fallback (`learning`) when pretrained_min_hours > available hours
@@ -133,23 +131,19 @@ def test_warmup_exclusion_and_cold_start() -> None:
 def test_iaq_rules_and_hysteresis() -> None:
     print("[Verify 2/4] Testing worst-parameter IAQ category & hysteresis...")
     cat, per_param, triggers = evaluate_iaq(
-        eco2_ppm=820.0, tvoc_ppb=710.0, dust_ugm3=40.0, aqi_uba=2
+        eco2_ppm=820.0, dust_ugm3=81.0
     )
     assert cat == "Buruk", f"Expected worst category 'Buruk', got {cat}"
     assert per_param["eco2_ppm"] == "Baik"
-    assert per_param["dust_ugm3"] == "Sedang"
-    assert per_param["tvoc_ppb"] == "Buruk"
-    assert "tvoc_ppb" in triggers
+    assert per_param["dust_ugm3"] == "Buruk"
+    assert "dust_ugm3" in triggers
 
     tracker = HysteresisAlertTracker()
-    # Cross above 1000 ppm -> escalates to Sedang
-    c1, _, ch1, _ = tracker.update({"eco2_ppm": 1005.0, "tvoc_ppb": 80.0, "dust_ugm3": 15.0, "aqi_uba": 1})
+    c1, _, ch1, _ = tracker.update({"eco2_ppm": 1005.0, "dust_ugm3": 15.0})
     assert c1 == "Sedang" and ch1 is True
-    # Slight drop to 970 ppm (still >= 1000 - 50 hysteresis) -> must stay Sedang (no chatter!)
-    c2, _, ch2, _ = tracker.update({"eco2_ppm": 970.0, "tvoc_ppb": 80.0, "dust_ugm3": 15.0, "aqi_uba": 1})
+    c2, _, ch2, _ = tracker.update({"eco2_ppm": 970.0, "dust_ugm3": 15.0})
     assert c2 == "Sedang" and ch2 is False
-    # Drop to 940 ppm (< 950 hysteresis exit) -> de-escalates cleanly to Baik
-    c3, _, ch3, _ = tracker.update({"eco2_ppm": 940.0, "tvoc_ppb": 80.0, "dust_ugm3": 15.0, "aqi_uba": 1})
+    c3, _, ch3, _ = tracker.update({"eco2_ppm": 940.0, "dust_ugm3": 15.0})
     assert c3 == "Baik" and ch3 is True
     print("  -> PASS: Worst-parameter rule and hysteresis anti-chatter verified.")
 
@@ -178,7 +172,8 @@ def test_production_forecast_and_fastapi() -> None:
         for idx, h in enumerate(fc["horizons"], start=1):
             assert h["h_hours"] == idx
             assert h["category"] in ("Baik", "Sedang", "Buruk")
-            for p_key in ("eco2", "tvoc", "dust"):
+            assert "tvoc" not in h
+            for p_key in ("eco2", "dust"):
                 assert h[p_key]["p10"] <= h[p_key]["p50"] <= h[p_key]["p90"]
 
         r_hist = client.get(
@@ -264,7 +259,7 @@ def test_packet_header_gatekeeper_and_qos1_dedup() -> None:
         # 1) Headerless packet on esp32-01 MUST be rejected
         worker._handle_telemetry(
             "esp32-01",
-            _json.dumps({"device_id": "esp32-01", "ts": 1797580000, "valid": True, "temp_c": 27.0, "rh": 60.0, "eco2_ppm": 600, "tvoc_ppb": 120, "aqi_uba": 1, "dust_ugm3": 18.0}),
+            _json.dumps({"device_id": "esp32-01", "ts": 1797580000, "valid": True, "temp_c": 27.0, "rh": 60.0, "eco2_ppm": 600, "dust_ugm3": 18.0}),
         )
         assert tmp_db.get_latest_telemetry("esp32-01") is None, "Headerless packet must be rejected!"
 
@@ -274,7 +269,7 @@ def test_packet_header_gatekeeper_and_qos1_dedup() -> None:
         )
         worker._handle_telemetry(
             "esp32-01",
-            _json.dumps({"hdr": fake_hdr, "device_id": "esp32-01", "ts": 1797580005, "valid": True, "sensor_ok": {"ens160": True, "aht21": True, "dust": True}, "temp_c": 27.0, "rh": 60.0, "eco2_ppm": 600, "tvoc_ppb": 120, "aqi_uba": 1, "dust_ugm3": 18.0}),
+            _json.dumps({"hdr": fake_hdr, "device_id": "esp32-01", "ts": 1797580005, "valid": True, "sensor_ok": {"mhz19c": True, "dht11": True, "dust": True}, "temp_c": 27.0, "rh": 60.0, "eco2_ppm": 600, "dust_ugm3": 18.0}),
         )
         assert tmp_db.get_latest_telemetry("esp32-01") is None, "Non-hardware src must be rejected on esp32-01!"
 
@@ -290,14 +285,12 @@ def test_packet_header_gatekeeper_and_qos1_dedup() -> None:
             "hdr": real_hdr,
             "device_id": "esp32-01",
             "ts": 1797580010,
-            "fw": "1.1.0-rtos-qos1",
+            "fw": "2.0.0-mhz19c-dht11",
             "valid": True,
-            "sensor_ok": {"ens160": True, "aht21": True, "dust": True},
+            "sensor_ok": {"mhz19c": True, "dht11": True, "dust": True},
             "temp_c": 27.4,
             "rh": 61.0,
             "eco2_ppm": 615.0,
-            "tvoc_ppb": 115.0,
-            "aqi_uba": 1,
             "dust_ugm3": 16.5,
             "wifi_rssi": -55,
         })

@@ -270,10 +270,8 @@ class MqttWorker:
                 payload.device_id, HysteresisAlertTracker()
             )
             vals = {
-                "eco2_ppm": payload.eco2_ppm,
-                "tvoc_ppb": payload.tvoc_ppb,
-                "dust_ugm3": payload.dust_ugm3,
-                "aqi_uba": float(payload.aqi_uba),
+                "eco2_ppm": float(payload.eco2_ppm) if payload.eco2_ppm is not None else 0.0,
+                "dust_ugm3": float(payload.dust_ugm3) if payload.dust_ugm3 is not None else 0.0,
             }
             new_cat, prev_cat, changed, triggers = tracker.update(
                 vals, load_thresholds()

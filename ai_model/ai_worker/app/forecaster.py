@@ -1,6 +1,6 @@
 """
 Direct Multi-Horizon (1-6h) Probabilistic Forecaster (LightGBM Quantile P10/P50/P90)
-with automatic Cold-Start (< 7 days) baseline fallback and model artifact versioning.
+for the 4-feature IAQ schema: CO2 (`eco2`), Temperature (`temp_c`), Humidity (`rh`), and Dust (`dust`).
 """
 
 from __future__ import annotations
@@ -91,11 +91,8 @@ class ForecasterService:
         self.db = db
         self.models_dir = self.settings.models_dir
         self.models_dir.mkdir(parents=True, exist_ok=True)
-        # Per-device model cache: each device owns its own active LightGBM bundle
         self._bundle_cache: Dict[str, Dict[str, Any]] = {}
-        # Devices already known to have no trained bundle (avoids re-scanning disk every cycle)
         self._missing_bundle: set[str] = set()
-        # Cached 24h x (weekday/weekend) diurnal median profile from synthetic source dataset
         self._diurnal_ref_cache: Optional[Dict[Tuple[int, int], Dict[str, float]]] = None
 
     def _pointer_path(self, device_id: str) -> Path:
@@ -124,7 +121,6 @@ class ForecasterService:
         return f"lightgbm_v{next_num}"
 
     def _resolve_artifact(self, pointer: Path, device_id: str) -> Optional[Path]:
-        """Read a pointer JSON and return its artifact path if it belongs to `device_id`."""
         if not pointer.exists():
             return None
         try:
@@ -139,11 +135,21 @@ class ForecasterService:
             candidate = (self.models_dir / candidate.name).resolve()
         return candidate if candidate.exists() else None
 
+    @staticmethod
+    def _is_bundle_compatible(bundle: Dict[str, Any]) -> bool:
+        """Ensure loaded model bundle matches the active 4-feature (no-TVOC) schema."""
+        models_dict = bundle.get("models")
+        feat_cols = bundle.get("feature_cols") or []
+        if not isinstance(models_dict, dict):
+            return False
+        if set(models_dict.keys()) != set(TARGET_COLUMNS.keys()):
+            return False
+        if any("tvoc" in str(col) for col in feat_cols):
+            return False
+        return True
+
     def load_bundle_for_device(self, device_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Load the active LightGBM bundle trained on `device_id`'s own dataset.
-        Never returns a model trained on another device.
-        """
+        """Load the active LightGBM bundle trained on `device_id`'s own dataset."""
         if device_id in self._bundle_cache:
             return self._bundle_cache[device_id]
         if device_id in self._missing_bundle:
@@ -151,7 +157,6 @@ class ForecasterService:
 
         artifact_path = self._resolve_artifact(self._pointer_path(device_id), device_id)
         if artifact_path is None:
-            # Backward compatibility: legacy single `latest.json` pointer (pre per-device storage)
             artifact_path = self._resolve_artifact(
                 self.models_dir / "latest.json", device_id
             )
@@ -161,7 +166,10 @@ class ForecasterService:
             return None
 
         bundle = joblib.load(artifact_path)
-        if str(bundle.get("device_id", device_id)) != device_id:
+        if (
+            str(bundle.get("device_id", device_id)) != device_id
+            or not self._is_bundle_compatible(bundle)
+        ):
             self._missing_bundle.add(device_id)
             return None
         self._bundle_cache[device_id] = bundle
@@ -183,7 +191,7 @@ class ForecasterService:
     ) -> Dict[str, Any]:
         """
         Evaluate Persistence, Seasonal Naive, Random Forest, and LightGBM Quantile
-        using expanding-window TimeSeriesSplit across all parameters and horizons (1..6h).
+        using expanding-window TimeSeriesSplit across active targets (`eco2`, `dust`) and horizons (1..6h).
         """
         hourly_rows = self.db.get_history(
             device_id=device_id, resolution="hourly", limit=10000
@@ -232,7 +240,6 @@ class ForecasterService:
                         lgbm.fit(X_tr, y_tr)
                         q_preds[QUANTILE_LABELS[q]] = lgbm.predict(X_te)
 
-                    # Enforce non-crossing quantile order p10 <= p50 <= p90 and physical floor
                     stacked = np.sort(
                         np.vstack([q_preds["p10"], q_preds["p50"], q_preds["p90"]]),
                         axis=0,
@@ -282,7 +289,6 @@ class ForecasterService:
                         }
                     )
 
-                # Store h=3h trace from the last test fold for visual fan-chart report figure
                 if h == 3 and last_fold_timestamps is not None:
                     n_last = len(oof_true[-1])
                     window = min(72, n_last)
@@ -323,8 +329,8 @@ class ForecasterService:
         force_version: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Train all 54 direct multi-horizon LightGBM quantile regressors
-        (3 parameters x 6 horizons x 3 quantiles) on all valid hourly data and save versioned artifact.
+        Train all 36 direct multi-horizon LightGBM quantile regressors
+        (2 parameters [eco2, dust] x 6 horizons x 3 quantiles) and save versioned artifact.
         """
         hourly_rows = self.db.get_history(
             device_id=device_id, resolution="hourly", limit=20000
@@ -392,10 +398,8 @@ class ForecasterService:
             "artifact_path": str(artifact_path.name),
         }
         meta_text = json.dumps(latest_meta, indent=2)
-        # Per-device pointer so devices never overwrite each other's models
         self._pointer_path(device_id).write_text(meta_text, encoding="utf-8")
         if device_id == self.settings.pretrained_source_device_id:
-            # Keep legacy pointer for the synthetic pre-trained source model
             (self.models_dir / "latest.json").write_text(meta_text, encoding="utf-8")
 
         self.db.register_model(
@@ -430,10 +434,7 @@ class ForecasterService:
         hourly_rows: List[Dict[str, Any]],
         latest_raw: Optional[Dict[str, Any]],
     ) -> ForecastPayload:
-        """
-        Cold-start fallback (< 7 days of valid hourly data, AFTER at least 1 valid reading exists).
-        Strictly rejects forecasting if the device has never produced valid data or its latest reading is invalid.
-        """
+        """Cold-start fallback (< 7 days of valid hourly data when pre-trained LightGBM is unavailable)."""
         now_ts = int(time.time())
         thresholds = load_thresholds()
 
@@ -450,10 +451,8 @@ class ForecasterService:
             )
 
         if not hourly_rows:
-            # Device has a valid live reading (`valid=True`), use actual latest reading for persistence cold-start
             base_vals = {
                 "eco2": float(latest_raw["eco2_ppm"]),
-                "tvoc": float(latest_raw["tvoc_ppb"]),
                 "dust": float(latest_raw["dust_ugm3"]),
             }
 
@@ -470,7 +469,6 @@ class ForecasterService:
                     )
                 cat, _, _ = evaluate_iaq(
                     eco2_ppm=q_map["eco2"].p50,
-                    tvoc_ppb=q_map["tvoc"].p50,
                     dust_ugm3=q_map["dust"].p50,
                     thresholds=thresholds,
                 )
@@ -478,7 +476,6 @@ class ForecasterService:
                     HorizonForecast(
                         h_hours=h,
                         eco2=q_map["eco2"],
-                        tvoc=q_map["tvoc"],
                         dust=q_map["dust"],
                         category=cat,
                     )
@@ -497,7 +494,6 @@ class ForecasterService:
             "seasonal_naive_coldstart" if use_seasonal else "persistence_coldstart"
         )
 
-        # Estimate empirical uncertainty width (1.28 * std approximates 10th/90th Gaussian quantiles)
         stds: Dict[str, float] = {}
         for k, col in TARGET_COLUMNS.items():
             s = float(grid[col].dropna().tail(48).std())
@@ -508,7 +504,6 @@ class ForecasterService:
         horizons_out = []
         for h in HORIZONS:
             q_map = {}
-            # Slightly widen interval for longer forecast horizons
             horizon_scale = 1.0 + 0.08 * (h - 1)
             for k, col in TARGET_COLUMNS.items():
                 lb = PHYSICAL_LOWER_BOUNDS[k]
@@ -531,7 +526,6 @@ class ForecasterService:
 
             cat, _, _ = evaluate_iaq(
                 eco2_ppm=q_map["eco2"].p50,
-                tvoc_ppb=q_map["tvoc"].p50,
                 dust_ugm3=q_map["dust"].p50,
                 thresholds=thresholds,
             )
@@ -539,7 +533,6 @@ class ForecasterService:
                 HorizonForecast(
                     h_hours=h,
                     eco2=q_map["eco2"],
-                    tvoc=q_map["tvoc"],
                     dust=q_map["dust"],
                     category=cat,
                 )
@@ -557,7 +550,6 @@ class ForecasterService:
         """
         Return a cached `(is_weekend, local_hour) -> median metrics` lookup table
         derived from the 30-day synthetic training dataset (`pretrained_source_device_id`).
-        Includes a deterministic analytical fallback when running against an isolated test DB.
         """
         if self._diurnal_ref_cache is not None:
             return self._diurnal_ref_cache
@@ -579,13 +571,10 @@ class ForecasterService:
             cols = [
                 "eco2_mean",
                 "eco2_max",
-                "tvoc_mean",
-                "tvoc_max",
                 "dust_mean",
                 "dust_max",
                 "temp_c_mean",
                 "rh_mean",
-                "aqi_uba_max",
             ]
             avail_cols = [c for c in cols if c in df.columns]
             grouped = df.groupby(["wk", "lh"])[avail_cols].median()
@@ -607,32 +596,26 @@ class ForecasterService:
             self._diurnal_ref_cache = profile
             return profile
 
-        # Analytical fallback matching `generate_dummy_data.py` diurnal phases
         for wk in (0, 1):
             for lh in range(24):
                 evening_wave = np.exp(-0.5 * ((lh - 20.0) / 2.8) ** 2)
                 morning_wave = np.exp(-0.5 * ((lh - 7.5) / 1.8) ** 2)
                 eco2_m = 620.0 + 1350.0 * evening_wave + 380.0 * morning_wave
-                tvoc_m = 82.0 + 145.0 * evening_wave + 52.0 * morning_wave
                 dust_m = 15.5 + 10.5 * evening_wave + 5.5 * morning_wave
                 temp_m = 27.4 + 2.1 * np.sin(2.0 * np.pi * (lh - 9.0) / 24.0)
                 rh_m = 65.0 - 6.5 * np.sin(2.0 * np.pi * (lh - 9.0) / 24.0)
                 profile[(wk, lh)] = {
                     "eco2_mean": float(eco2_m),
                     "eco2_max": float(eco2_m * 1.08),
-                    "tvoc_mean": float(tvoc_m),
-                    "tvoc_max": float(tvoc_m * 1.15),
                     "dust_mean": float(dust_m),
                     "dust_max": float(dust_m * 1.15),
                     "temp_c_mean": float(temp_m),
                     "rh_mean": float(rh_m),
-                    "aqi_uba_max": 2.0,
                 }
         return profile
 
     @staticmethod
     def _local_calendar_key(hour_ts: int, tz_offset_hours: int = 7) -> Tuple[int, int]:
-        """Return `(is_weekend, local_hour)` matching `build_feature_frame`."""
         dt = pd.Timestamp(int(hour_ts), unit="s", tz="UTC") + pd.Timedelta(
             hours=tz_offset_hours
         )
@@ -645,16 +628,8 @@ class ForecasterService:
         bundle: Dict[str, Any],
     ) -> Optional[List[HorizonForecast]]:
         """
-        Run the synthetic-trained 54-model LightGBM bundle on a real device (`esp32-01`),
-        even immediately after the 3-minute warm-up (`< 25h` of device history).
-
-        Uses Domain-Aligned Cold-Start Transfer:
-          1. Preserves every real hourly bucket already recorded by the device.
-          2. Backfills any unrecorded past lags in `[t-24h .. t-1h]` with the synthetic
-             diurnal profile anchored to the device's ambient room baseline.
-          3. Maps the device's ambient baseline into the LightGBM training distribution
-             while preserving acute real-time pollution spikes 1:1 (breath, smoke, VOC spray),
-             then maps the predicted P10/P50/P90 trajectories back to the device's scale.
+        Run the synthetic-trained 36-model LightGBM bundle (`eco2` & `dust`, 1..6h, P10/P50/P90)
+        on a real device (`esp32-01`) using Domain-Aligned Cold-Start Transfer.
         """
         profile = self._get_source_diurnal_profile()
         origin_ts = (int(latest_raw["ts"]) // 3600) * 3600
@@ -662,10 +637,7 @@ class ForecasterService:
             int(r["hour_ts"]): dict(r) for r in hourly_rows
         }
 
-        # Case A: Device already has >= 25 complete consecutive hourly rows in the same scale
-        # (e.g. `sim-cold` or a room with 25+ hours whose values sit inside training range)
         if len(hourly_rows) >= 25:
-            # Update origin bucket with latest live reading so intra-hour changes are reflected
             rows_live = [dict(r) for r in hourly_rows]
             obs_orig = obs_by_hour.get(origin_ts)
             live_row = {
@@ -677,19 +649,10 @@ class ForecasterService:
                     float(obs_orig["eco2_max"]) if obs_orig else 0.0,
                     float(latest_raw["eco2_ppm"]),
                 ),
-                "tvoc_mean": float(latest_raw["tvoc_ppb"]),
-                "tvoc_max": max(
-                    float(obs_orig["tvoc_max"]) if obs_orig else 0.0,
-                    float(latest_raw["tvoc_ppb"]),
-                ),
                 "dust_mean": float(latest_raw["dust_ugm3"]),
                 "dust_max": max(
                     float(obs_orig["dust_max"]) if obs_orig else 0.0,
                     float(latest_raw["dust_ugm3"]),
-                ),
-                "aqi_uba_max": max(
-                    int(obs_orig["aqi_uba_max"]) if obs_orig else 1,
-                    int(latest_raw["aqi_uba"]),
                 ),
                 "sample_count": int(obs_orig["sample_count"]) if obs_orig else 1,
             }
@@ -702,7 +665,6 @@ class ForecasterService:
             if not replaced:
                 rows_live.append(live_row)
 
-            # Check whether device's ambient values already match synthetic scale (>= 515 ppm, >= 14 ug/m3)
             med_eco2 = float(np.median([float(r["eco2_mean"]) for r in rows_live[-25:]]))
             med_dust = float(np.median([float(r["dust_mean"]) for r in rows_live[-25:]]))
             if med_eco2 >= 515.0 and med_dust >= 13.5:
@@ -710,24 +672,18 @@ class ForecasterService:
                 if direct is not None:
                     return direct
 
-        # Estimate the device's calm ambient room baseline.
-        # When live air is currently clean ("Baik"), weight current live level strongly so
-        # +1h connects seamlessly to the live Dashboard reading without historical test jumps.
         thresholds = load_thresholds()
         good_eco2 = float(thresholds["parameters"]["eco2_ppm"]["good_max"])
-        good_tvoc = float(thresholds["parameters"]["tvoc_ppb"]["good_max"])
         good_dust = float(thresholds["parameters"]["dust_ugm3"]["good_max"])
 
         live_vals = {
             "eco2": float(latest_raw["eco2_ppm"]),
-            "tvoc": float(latest_raw["tvoc_ppb"]),
             "dust": float(latest_raw["dust_ugm3"]),
         }
 
         if hourly_rows:
             recent = hourly_rows[-24:]
             hist_eco2 = float(np.percentile([float(r["eco2_mean"]) for r in recent], 35))
-            hist_tvoc = float(np.percentile([float(r["tvoc_mean"]) for r in recent], 35))
             hist_dust = float(np.percentile([float(r["dust_mean"]) for r in recent], 35))
             anchor_temp = float(np.median([float(r["temp_c_mean"]) for r in recent]))
             anchor_rh = float(np.median([float(r["rh_mean"]) for r in recent]))
@@ -737,11 +693,6 @@ class ForecasterService:
                 if live_vals["eco2"] < good_eco2
                 else min(hist_eco2, good_eco2 * 0.85)
             )
-            raw_tvoc_anchor = (
-                0.70 * live_vals["tvoc"] + 0.30 * hist_tvoc
-                if live_vals["tvoc"] < good_tvoc
-                else min(hist_tvoc, good_tvoc * 0.75)
-            )
             raw_dust_anchor = (
                 0.70 * live_vals["dust"] + 0.30 * hist_dust
                 if live_vals["dust"] < good_dust
@@ -749,28 +700,24 @@ class ForecasterService:
             )
         else:
             raw_eco2_anchor = min(live_vals["eco2"], good_eco2 * 0.85)
-            raw_tvoc_anchor = min(live_vals["tvoc"], good_tvoc * 0.75)
             raw_dust_anchor = min(live_vals["dust"], good_dust * 0.65)
             anchor_temp = float(latest_raw["temp_c"])
             anchor_rh = float(latest_raw["rh"])
 
         dev_anchors = {
             "eco2": float(np.clip(raw_eco2_anchor, 410.0, good_eco2 * 0.92)),
-            "tvoc": float(np.clip(raw_tvoc_anchor, 12.0, good_tvoc * 0.90)),
             "dust": float(np.clip(raw_dust_anchor, 1.2, good_dust * 0.88)),
         }
 
         ref_origin = profile[self._local_calendar_key(origin_ts)]
         src_anchors = {
             "eco2": float(ref_origin["eco2_mean"]),
-            "tvoc": float(ref_origin["tvoc_mean"]),
             "dust": float(ref_origin["dust_mean"]),
         }
 
-        # Domain scale gamma_k maps excess-above-floor between source room and real device room
         gammas: Dict[str, float] = {}
-        min_excess = {"eco2": 20.0, "tvoc": 10.0, "dust": 1.5}
-        for k in ("eco2", "tvoc", "dust"):
+        min_excess = {"eco2": 20.0, "dust": 1.5}
+        for k in ("eco2", "dust"):
             lb = PHYSICAL_LOWER_BOUNDS[k]
             src_exc = max(min_excess[k], src_anchors[k] - lb)
             dev_exc = max(min_excess[k], dev_anchors[k] - lb)
@@ -780,25 +727,19 @@ class ForecasterService:
         rh_offset = float(anchor_rh - ref_origin["rh_mean"])
 
         def to_model_scale(k: str, dev_val: float, ref_val: float) -> float:
-            """Map a real device reading into LightGBM's synthetic training scale."""
             lb = PHYSICAL_LOWER_BOUNDS[k]
             g = gammas[k]
             expected_dev = lb + g * max(0.0, ref_val - lb)
             if dev_val <= expected_dev or g >= 1.0:
                 return lb + max(0.0, dev_val - lb) / g
-            # Acute positive spike above room baseline -> preserve 1:1 physical spike magnitude
             return ref_val + (dev_val - expected_dev)
 
-        # Build two 25-hour grids in model space sharing identical past history [-24h .. -1h]
-        # and differing at origin `t=0` by any live pollution spike above calm room baseline:
-        #   1. `base_rows`: unspiked ambient trajectory at `t=0`
-        #   2. `live_rows`: live sensor reading at `t=0`
         base_rows: List[Dict[str, Any]] = []
         live_rows: List[Dict[str, Any]] = []
 
         obs_origin = obs_by_hour.get(origin_ts)
         spike_excess: Dict[str, float] = {
-            k: max(0.0, live_vals[k] - dev_anchors[k]) for k in ("eco2", "tvoc", "dust")
+            k: max(0.0, live_vals[k] - dev_anchors[k]) for k in ("eco2", "dust")
         }
 
         for step in range(-24, 1):
@@ -808,7 +749,6 @@ class ForecasterService:
             if step < 0 and h_ts in obs_by_hour:
                 obs_r = obs_by_hour[h_ts]
                 eco2_m = to_model_scale("eco2", float(obs_r["eco2_mean"]), ref_h["eco2_mean"])
-                tvoc_m = to_model_scale("tvoc", float(obs_r["tvoc_mean"]), ref_h["tvoc_mean"])
                 dust_m = to_model_scale("dust", float(obs_r["dust_mean"]), ref_h["dust_mean"])
                 past_item = {
                     "hour_ts": h_ts,
@@ -823,17 +763,11 @@ class ForecasterService:
                         eco2_m,
                         to_model_scale("eco2", float(obs_r["eco2_max"]), ref_h["eco2_mean"]),
                     ),
-                    "tvoc_mean": tvoc_m,
-                    "tvoc_max": max(
-                        tvoc_m,
-                        to_model_scale("tvoc", float(obs_r["tvoc_max"]), ref_h["tvoc_mean"]),
-                    ),
                     "dust_mean": dust_m,
                     "dust_max": max(
                         dust_m,
                         to_model_scale("dust", float(obs_r["dust_max"]), ref_h["dust_mean"]),
                     ),
-                    "aqi_uba_max": int(obs_r["aqi_uba_max"]),
                     "sample_count": int(obs_r["sample_count"]),
                 }
                 base_rows.append(past_item)
@@ -845,11 +779,8 @@ class ForecasterService:
                     "rh_mean": float(ref_h["rh_mean"]),
                     "eco2_mean": float(ref_h["eco2_mean"]),
                     "eco2_max": float(ref_h.get("eco2_max", ref_h["eco2_mean"] * 1.06)),
-                    "tvoc_mean": float(ref_h["tvoc_mean"]),
-                    "tvoc_max": float(ref_h.get("tvoc_max", ref_h["tvoc_mean"] * 1.12)),
                     "dust_mean": float(ref_h["dust_mean"]),
                     "dust_max": float(ref_h.get("dust_max", ref_h["dust_mean"] * 1.12)),
-                    "aqi_uba_max": int(round(ref_h.get("aqi_uba_max", 2))),
                     "sample_count": 60,
                 }
                 base_rows.append(ref_item)
@@ -862,7 +793,6 @@ class ForecasterService:
                     np.clip(float(latest_raw["rh"]) - rh_offset, 25.0, 95.0)
                 )
                 base_eco2_0 = to_model_scale("eco2", dev_anchors["eco2"], ref_h["eco2_mean"])
-                base_tvoc_0 = to_model_scale("tvoc", dev_anchors["tvoc"], ref_h["tvoc_mean"])
                 base_dust_0 = to_model_scale("dust", dev_anchors["dust"], ref_h["dust_mean"])
                 base_rows.append(
                     {
@@ -871,25 +801,17 @@ class ForecasterService:
                         "rh_mean": rh_0,
                         "eco2_mean": base_eco2_0,
                         "eco2_max": base_eco2_0 * 1.04,
-                        "tvoc_mean": base_tvoc_0,
-                        "tvoc_max": base_tvoc_0 * 1.08,
                         "dust_mean": base_dust_0,
                         "dust_max": base_dust_0 * 1.08,
-                        "aqi_uba_max": 1,
                         "sample_count": int(obs_origin["sample_count"]) if obs_origin else 1,
                     }
                 )
 
                 eco2_m = to_model_scale("eco2", live_vals["eco2"], ref_h["eco2_mean"])
-                tvoc_m = to_model_scale("tvoc", live_vals["tvoc"], ref_h["tvoc_mean"])
                 dust_m = to_model_scale("dust", live_vals["dust"], ref_h["dust_mean"])
                 raw_eco2_mx = max(
                     live_vals["eco2"],
                     float(obs_origin["eco2_max"]) if obs_origin else live_vals["eco2"],
-                )
-                raw_tvoc_mx = max(
-                    live_vals["tvoc"],
-                    float(obs_origin["tvoc_max"]) if obs_origin else live_vals["tvoc"],
                 )
                 raw_dust_mx = max(
                     live_vals["dust"],
@@ -905,19 +827,10 @@ class ForecasterService:
                             eco2_m,
                             to_model_scale("eco2", raw_eco2_mx, ref_h["eco2_mean"]),
                         ),
-                        "tvoc_mean": tvoc_m,
-                        "tvoc_max": max(
-                            tvoc_m,
-                            to_model_scale("tvoc", raw_tvoc_mx, ref_h["tvoc_mean"]),
-                        ),
                         "dust_mean": dust_m,
                         "dust_max": max(
                             dust_m,
                             to_model_scale("dust", raw_dust_mx, ref_h["dust_mean"]),
-                        ),
-                        "aqi_uba_max": max(
-                            int(obs_origin["aqi_uba_max"]) if obs_origin else 1,
-                            int(latest_raw["aqi_uba"]),
                         ),
                         "sample_count": int(obs_origin["sample_count"]) if obs_origin else 1,
                     }
@@ -935,7 +848,7 @@ class ForecasterService:
         X_live = live_feat_df[feature_cols].iloc[[-1]].ffill().fillna(0.0)
 
         models = bundle["models"]
-        min_band_floor = {"eco2": 18.0, "tvoc": 8.0, "dust": 1.2}
+        min_band_floor = {"eco2": 18.0, "dust": 1.2}
         horizons_out: List[HorizonForecast] = []
 
         for h in HORIZONS:
@@ -954,7 +867,6 @@ class ForecasterService:
                 l90 = float(models[target_key][h]["p90"].predict(X_live)[0])
                 l10, l50, l90 = sorted([l10, l50, l90])
 
-                # Map median P50 prediction back to device scale + bounded physical spike decay
                 base_dev_50 = lb + g * max(0.0, b50 - lb)
                 raw_delta_50 = l50 - b50
                 sp_exc = spike_excess[target_key]
@@ -964,7 +876,6 @@ class ForecasterService:
                     d50 = base_dev_50 + g * raw_delta_50
                 d50 = max(lb, d50)
 
-                # Preserve LightGBM's predicted relative P10/P90 quantile asymmetry around P50
                 denom_l = max(l50, lb + 10.0, 1.0)
                 rel_low = max(0.04 + 0.01 * h, (l50 - l10) / denom_l)
                 rel_high = max(0.05 + 0.012 * h, (l90 - l50) / denom_l)
@@ -982,7 +893,6 @@ class ForecasterService:
 
             cat, _, _ = evaluate_iaq(
                 eco2_ppm=q_map["eco2"].p50,
-                tvoc_ppb=q_map["tvoc"].p50,
                 dust_ugm3=q_map["dust"].p50,
                 thresholds=thresholds,
             )
@@ -990,7 +900,6 @@ class ForecasterService:
                 HorizonForecast(
                     h_hours=h,
                     eco2=q_map["eco2"],
-                    tvoc=q_map["tvoc"],
                     dust=q_map["dust"],
                     category=cat,
                 )
@@ -1002,22 +911,12 @@ class ForecasterService:
         device_id: str,
         persist: bool = True,
     ) -> ForecastPayload:
-        """
-        Generate 1-6h forecast for `device_id`:
-          1. no_data    -> rejected if the latest reading is missing or invalid (warm-up / unplugged).
-          2. ok         -> LightGBM trained on this device's own data (>= 7 days / 168h).
-          3. pretrained -> LightGBM trained on the 30-day synthetic dataset (`sim-01`),
-                           active immediately once valid live sensor data arrives (`pretrained_min_hours=0`),
-                           using domain-aligned diurnal lag imputation + real-time sensor readings.
-          4. learning   -> cold-start baseline fallback only if no LightGBM bundle is available
-                           or `len(hourly_rows) < pretrained_min_hours`.
-        """
+        """Generate 1-6h forecast for `device_id` using the 4-feature LightGBM pipeline."""
         latest_raw = self.db.get_latest_telemetry(device_id)
         hourly_rows = self.db.get_history(
             device_id=device_id, resolution="hourly", limit=400
         )
 
-        # Reject forecasting if no valid data exists OR the device's current sensor state is invalid
         if latest_raw is None or not latest_raw.get("valid"):
             reason = (
                 "Prediksi ditolak: belum ada data sensor dari perangkat ini."
@@ -1039,11 +938,9 @@ class ForecasterService:
 
         forecast: Optional[ForecastPayload] = None
 
-        # Stage 4: >= 7 days of the device's OWN data -> device-specific LightGBM
         if len(hourly_rows) >= min_own:
             bundle = self.load_bundle_for_device(device_id)
             if bundle is None:
-                # Enough own data exists -> train this device's first model automatically
                 bundle = self.train_and_save(device_id=device_id)
             horizons = self._predict_with_bundle(hourly_rows, bundle, strict=False)
             if horizons:
@@ -1061,7 +958,6 @@ class ForecasterService:
                     horizons=horizons,
                 )
 
-        # Stage 3: Synthetic pre-trained LightGBM fed with real-time device sensor readings
         elif device_id != source_id and len(hourly_rows) >= min_pre:
             src_bundle = self.load_pretrained_bundle()
             if src_bundle is not None:
@@ -1078,14 +974,13 @@ class ForecasterService:
                         status="pretrained",
                         message=(
                             f"Model LightGBM hasil training data sintetis 30 hari ({source_id}), "
-                            f"memprediksi kurva 1–6 jam langsung dari pembacaan sensor real-time {device_id}."
+                            f"memprediksi kurva 1–6 jam langsung dari 4 fitur sensor real-time {device_id}."
                         ),
                         trained_on=source_id,
                         own_valid_hours=own_hours,
                         horizons=horizons,
                     )
 
-        # Stage 2 fallback: baseline cold-start (used only when no pre-trained LightGBM exists or min_pre > len(hourly_rows))
         if forecast is None:
             forecast = self._predict_cold_start_baseline(
                 device_id, hourly_rows, latest_raw
@@ -1116,16 +1011,11 @@ class ForecasterService:
         bundle: Dict[str, Any],
         strict: bool,
     ) -> Optional[List[HorizonForecast]]:
-        """
-        Run the 54 direct multi-horizon quantile models of `bundle` on the latest hourly origin.
-        With `strict=True` (pre-trained transfer), return None unless every feature of the
-        latest origin row is genuinely observed (no zero-filling of missing lags).
-        """
+        """Run the 36 direct multi-horizon quantile models (`eco2` & `dust`) on the latest hourly origin."""
         grid = prepare_regular_hourly_grid(hourly_rows, max_interp_gap_hours=6)
         if grid.empty:
             return None
         if not strict:
-            # Forward-fill remaining tail gaps so live inference never fails on an outage
             grid = grid.ffill().bfill()
         featured_df, _ = build_feature_frame(grid)
         feature_cols: List[str] = bundle["feature_cols"]
@@ -1149,7 +1039,6 @@ class ForecasterService:
                 raw_p50 = float(models[target_key][h]["p50"].predict(latest_features)[0])
                 raw_p90 = float(models[target_key][h]["p90"].predict(latest_features)[0])
 
-                # Enforce quantile monotonicity (p10 <= p50 <= p90) and physical floor
                 p10_v, p50_v, p90_v = sorted([raw_p10, raw_p50, raw_p90])
                 q_map[target_key] = QuantilePrediction(
                     p10=round(max(lb, p10_v), 1),
@@ -1159,7 +1048,6 @@ class ForecasterService:
 
             cat, _, _ = evaluate_iaq(
                 eco2_ppm=q_map["eco2"].p50,
-                tvoc_ppb=q_map["tvoc"].p50,
                 dust_ugm3=q_map["dust"].p50,
                 thresholds=thresholds,
             )
@@ -1167,7 +1055,6 @@ class ForecasterService:
                 HorizonForecast(
                     h_hours=h,
                     eco2=q_map["eco2"],
-                    tvoc=q_map["tvoc"],
                     dust=q_map["dust"],
                     category=cat,
                 )

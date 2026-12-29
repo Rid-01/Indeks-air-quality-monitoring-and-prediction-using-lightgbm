@@ -28,8 +28,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   late final TextEditingController _eco2GoodCtrl;
   late final TextEditingController _eco2ModCtrl;
-  late final TextEditingController _tvocGoodCtrl;
-  late final TextEditingController _tvocModCtrl;
   late final TextEditingController _dustGoodCtrl;
   late final TextEditingController _dustModCtrl;
 
@@ -52,8 +50,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     _eco2GoodCtrl = TextEditingController();
     _eco2ModCtrl = TextEditingController();
-    _tvocGoodCtrl = TextEditingController();
-    _tvocModCtrl = TextEditingController();
     _dustGoodCtrl = TextEditingController();
     _dustModCtrl = TextEditingController();
   }
@@ -70,8 +66,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     _eco2GoodCtrl.text = t.eco2GoodMax.toStringAsFixed(0);
     _eco2ModCtrl.text = t.eco2ModerateMax.toStringAsFixed(0);
-    _tvocGoodCtrl.text = t.tvocGoodMax.toStringAsFixed(0);
-    _tvocModCtrl.text = t.tvocModerateMax.toStringAsFixed(0);
     _dustGoodCtrl.text = t.dustGoodMax.toStringAsFixed(0);
     _dustModCtrl.text = t.dustModerateMax.toStringAsFixed(0);
   }
@@ -87,8 +81,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _apiCtrl.dispose();
     _eco2GoodCtrl.dispose();
     _eco2ModCtrl.dispose();
-    _tvocGoodCtrl.dispose();
-    _tvocModCtrl.dispose();
     _dustGoodCtrl.dispose();
     _dustModCtrl.dispose();
     super.dispose();
@@ -155,8 +147,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final freshTh = ref.read(thresholdsProvider);
       _eco2GoodCtrl.text = freshTh.eco2GoodMax.toStringAsFixed(0);
       _eco2ModCtrl.text = freshTh.eco2ModerateMax.toStringAsFixed(0);
-      _tvocGoodCtrl.text = freshTh.tvocGoodMax.toStringAsFixed(0);
-      _tvocModCtrl.text = freshTh.tvocModerateMax.toStringAsFixed(0);
       _dustGoodCtrl.text = freshTh.dustGoodMax.toStringAsFixed(0);
       _dustModCtrl.text = freshTh.dustModerateMax.toStringAsFixed(0);
     }
@@ -172,12 +162,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _saveThresholds() async {
     final eco2G = double.tryParse(_eco2GoodCtrl.text.trim()) ?? 1000;
     final eco2M = double.tryParse(_eco2ModCtrl.text.trim()) ?? 1500;
-    final tvocG = double.tryParse(_tvocGoodCtrl.text.trim()) ?? 220;
-    final tvocM = double.tryParse(_tvocModCtrl.text.trim()) ?? 660;
     final dustG = double.tryParse(_dustGoodCtrl.text.trim()) ?? 35;
     final dustM = double.tryParse(_dustModCtrl.text.trim()) ?? 75;
 
-    if (eco2G >= eco2M || tvocG >= tvocM || dustG >= dustM) {
+    if (eco2G >= eco2M || dustG >= dustM) {
       _showSnack('Batas "Baik" harus lebih kecil daripada batas "Sedang"!');
       return;
     }
@@ -185,8 +173,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final cfg = ThresholdConfig(
       eco2GoodMax: eco2G,
       eco2ModerateMax: eco2M,
-      tvocGoodMax: tvocG,
-      tvocModerateMax: tvocM,
       dustGoodMax: dustG,
       dustModerateMax: dustM,
     );
@@ -691,19 +677,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             const EdgeInsets.fromLTRB(18, 4, 18, 18),
                         children: [
                           _ThresholdRow(
-                            title: 'eCO2 (ppm)',
+                            title: 'CO2 / eCO2 (ppm)',
                             goodCtrl: _eco2GoodCtrl,
                             modCtrl: _eco2ModCtrl,
                           ),
                           const SizedBox(height: 10),
                           _ThresholdRow(
-                            title: 'TVOC (ppb)',
-                            goodCtrl: _tvocGoodCtrl,
-                            modCtrl: _tvocModCtrl,
-                          ),
-                          const SizedBox(height: 10),
-                          _ThresholdRow(
-                            title: 'Debu (µg/m³)',
+                            title: 'Debu / PM2.5 (µg/m³)',
                             goodCtrl: _dustGoodCtrl,
                             modCtrl: _dustModCtrl,
                           ),

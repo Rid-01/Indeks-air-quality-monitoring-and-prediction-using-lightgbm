@@ -37,7 +37,7 @@ if str(WORKER_ROOT) not in sys.path:
 from app.aggregator import aggregate_telemetry_hourly
 from app.config import get_settings, load_thresholds, save_thresholds
 from app.database import Database
-from app.iaq import HysteresisAlertTracker, derive_ens160_aqi_uba
+from app.iaq import HysteresisAlertTracker
 from app.packet_header import (
     SRC_ESP32_HW,
     SRC_PY_SIM,
@@ -87,9 +87,8 @@ class Esp32DeviceSimulator:
             if latest and latest["ts"] >= self.sim_ts:
                 self.sim_ts = float(latest["ts"] + 60)
 
-        # Continuous internal sensor physics state
+        # Continuous internal sensor physics state (CO2 + Dust)
         self.eco2 = 540.0
-        self.tvoc_spike = 0.0
         self.dust_spike = 0.0
         self.running = True
 
@@ -243,16 +242,11 @@ class Esp32DeviceSimulator:
             occ, vent = 0.5, 0.05
         elif self.scenario == "crowded":
             occ, vent = 4.5, 0.010
-        elif self.scenario == "voc_spike":
-            occ, vent = 1.8, 0.018
-            if self.tvoc_spike < 450.0:
-                self.tvoc_spike = 780.0
         elif self.scenario == "dust_spike":
             occ, vent = 1.5, 0.020
             if self.dust_spike < 45.0:
                 self.dust_spike = 88.0
         else:
-            # Automatic realistic diurnal variation
             if 17.5 <= local_hour <= 22.5:
                 occ, vent = 2.6, 0.014
             elif 6.5 <= local_hour <= 9.0:
@@ -262,17 +256,12 @@ class Esp32DeviceSimulator:
             else:
                 occ, vent = 1.1, 0.024
 
-            if self.rng.random() < 0.015 * min(dt_min, 5.0):
-                self.tvoc_spike += float(self.rng.uniform(220.0, 620.0))
             if self.rng.random() < 0.012 * min(dt_min, 5.0):
                 self.dust_spike += float(self.rng.uniform(25.0, 65.0))
 
-        # Integrate over dt_min using exact exponential step so large time-lapse steps stay stable
         decay_factor = math.exp(-vent * dt_min)
         steady_co2 = 418.0 + (11.5 * occ) / max(vent, 1e-4)
         self.eco2 = steady_co2 + (self.eco2 - steady_co2) * decay_factor
-
-        self.tvoc_spike *= math.exp(-0.025 * dt_min)
         self.dust_spike *= math.exp(-0.030 * dt_min)
 
         is_valid = self.warmup_remaining == 0
@@ -281,15 +270,8 @@ class Esp32DeviceSimulator:
 
         if is_valid:
             meas_eco2 = round(float(max(400.0, self.eco2 + self.rng.normal(0.0, 10.0))), 1)
-            meas_tvoc = round(
-                float(max(10.0, 55.0 + 36.0 * occ + self.tvoc_spike + self.rng.normal(0.0, 7.0))),
-                1,
-            )
-            aqi_uba = derive_ens160_aqi_uba(meas_eco2, meas_tvoc)
         else:
             meas_eco2 = 400.0
-            meas_tvoc = 0.0
-            aqi_uba = 1
 
         meas_dust = round(
             float(max(2.0, 14.0 + 4.0 * occ + self.dust_spike + self.rng.normal(0.0, 1.5))),
@@ -317,16 +299,14 @@ class Esp32DeviceSimulator:
             hdr=PacketHeader.model_validate(hdr_dict),
             device_id=self.device_id,
             ts=ts_int,
-            fw="1.2.0-sim",
+            fw="2.0.0-sim",
             valid=is_valid,
             warmup_rem_s=warmup_rem_sec,
             warmup_total_s=self.warmup_total_sec,
-            sensor_ok={"ens160": True, "aht21": True, "dust": True},
+            sensor_ok={"mhz19c": True, "dht11": True, "dust": True},
             temp_c=temp_c,
             rh=rh,
             eco2_ppm=meas_eco2,
-            tvoc_ppb=meas_tvoc,
-            aqi_uba=aqi_uba,
             dust_ugm3=meas_dust,
             wifi_rssi=rssi,
         )
@@ -353,10 +333,8 @@ class Esp32DeviceSimulator:
                 alert_event: Optional[AlertEvent] = None
                 if payload.valid:
                     vals = {
-                        "eco2_ppm": payload.eco2_ppm,
-                        "tvoc_ppb": payload.tvoc_ppb,
-                        "dust_ugm3": payload.dust_ugm3,
-                        "aqi_uba": float(payload.aqi_uba),
+                        "eco2_ppm": float(payload.eco2_ppm or 0.0),
+                        "dust_ugm3": float(payload.dust_ugm3 or 0.0),
                     }
                     new_cat, prev_cat, changed, triggers = self.alert_tracker.update(
                         vals, self.thresholds
@@ -419,7 +397,7 @@ class Esp32DeviceSimulator:
                 status_tag = "VALID" if payload.valid else "WARM-UP(valid=false)"
                 print(
                     f"[{sent:04d}] {ts_label} | {status_tag} | "
-                    f"eCO2={payload.eco2_ppm:.0f}ppm TVOC={payload.tvoc_ppb:.0f}ppb "
+                    f"CO2={payload.eco2_ppm:.0f}ppm "
                     f"Dust={payload.dust_ugm3:.1f}ug/m3 T={payload.temp_c:.1f}C RH={payload.rh:.1f}%"
                 )
                 if alert_event is not None:
@@ -481,7 +459,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--scenario",
-        choices=["auto", "clean", "crowded", "voc_spike", "dust_spike"],
+        choices=["auto", "clean", "crowded", "dust_spike"],
         default="auto",
         help="Simulation physical scenario preset",
     )

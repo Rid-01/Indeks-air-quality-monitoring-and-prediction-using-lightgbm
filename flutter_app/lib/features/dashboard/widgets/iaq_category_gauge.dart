@@ -48,17 +48,11 @@ class IaqCategoryGauge extends StatelessWidget {
     }
 
     final scores = <double>[
-      if (t.ens160Ok)
+      if (t.mhz19cOk)
         normParam(
           t.eco2Ppm,
           thresholds.eco2GoodMax,
           thresholds.eco2ModerateMax,
-        ),
-      if (t.ens160Ok)
-        normParam(
-          t.tvocPpb,
-          thresholds.tvocGoodMax,
-          thresholds.tvocModerateMax,
         ),
       if (t.dustOk)
         normParam(
@@ -66,7 +60,6 @@ class IaqCategoryGauge extends StatelessWidget {
           thresholds.dustGoodMax,
           thresholds.dustModerateMax,
         ),
-      if (t.ens160Ok) ((t.aqiUba - 1) / 4.0).clamp(0.08, 0.95),
     ];
     if (scores.isEmpty) return 0.0;
     return scores.reduce(math.max);
@@ -180,9 +173,9 @@ class IaqCategoryGauge extends StatelessWidget {
     if (!telemetry!.valid) {
       final rem = liveState.warmupCountdownSec;
       if (rem != null && rem > 0) {
-        return 'Pemanas sensor ENS160 sedang stabilisasi awal — siap penuh sekitar ${formatWarmupHuman(rem)} lagi (dikecualikan dari training AI).';
+        return 'Ruang optik NDIR sensor MH-Z19C sedang stabilisasi awal — siap penuh sekitar ${formatWarmupHuman(rem)} lagi (dikecualikan dari prediksi AI).';
       }
-      return 'Sensor ENS160 sedang menyelesaikan warm-up akhir (data dikecualikan dari training AI).';
+      return 'Sensor MH-Z19C sedang menyelesaikan warm-up akhir (data dikecualikan dari prediksi AI).';
     }
     switch (category) {
       case IaqCategory.baik:
@@ -404,7 +397,7 @@ class IaqCategoryGauge extends StatelessWidget {
                         label: 'Suhu Kamar',
                         value: !hasData
                             ? '-- °C'
-                            : (telemetry!.aht21Ok
+                            : (telemetry!.dht11Ok
                                 ? '${telemetry!.tempC.toStringAsFixed(1)} °C'
                                 : 'No Data'),
                       ),
@@ -426,7 +419,7 @@ class IaqCategoryGauge extends StatelessWidget {
                         label: 'Kelembapan',
                         value: !hasData
                             ? '-- %'
-                            : (telemetry!.aht21Ok
+                            : (telemetry!.dht11Ok
                                 ? '${telemetry!.rh.toStringAsFixed(0)} %'
                                 : 'No Data'),
                       ),

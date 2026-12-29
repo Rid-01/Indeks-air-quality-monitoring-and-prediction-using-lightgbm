@@ -38,18 +38,25 @@ def is_simulation_device(device_id: str) -> bool:
 def extract_sensor_mask(data: Dict[str, Any]) -> int:
     """
     Build 3-bit sensor presence bitmask identical to ESP32 firmware:
-    bit2 (4) = ENS160, bit1 (2) = AHT21, bit0 (1) = Sharp Dust.
+    bit2 (4) = MH-Z19C (CO2), bit1 (2) = DHT11 (Temp/RH), bit0 (1) = Sharp Dust.
     """
     s_ok = data.get("sensor_ok")
     if isinstance(s_ok, dict):
-        ens_ok = bool(s_ok.get("ens160", False))
-        aht_ok = bool(s_ok.get("aht21", False))
+        co2_ok = bool(s_ok.get("mhz19c", s_ok.get("ens160", False)))
+        th_ok = bool(s_ok.get("dht11", s_ok.get("aht21", False)))
         dust_ok = bool(s_ok.get("dust", False))
     else:
-        ens_ok = data.get("eco2_ppm") is not None and data.get("tvoc_ppb") is not None
-        aht_ok = data.get("temp_c") is not None and data.get("rh") is not None
-        dust_ok = data.get("dust_ugm3") is not None
-    return (4 if ens_ok else 0) | (2 if aht_ok else 0) | (1 if dust_ok else 0)
+        co2_ok = (data.get("eco2_ppm") is not None) or (data.get("eco2") is not None)
+        th_ok = (
+            (data.get("temp_c") is not None or data.get("temp") is not None)
+            and (data.get("rh") is not None or data.get("hum") is not None)
+        )
+        dust_ok = (
+            data.get("dust_ugm3") is not None
+            or data.get("dust") is not None
+            or data.get("pm25") is not None
+        )
+    return (4 if co2_ok else 0) | (2 if th_ok else 0) | (1 if dust_ok else 0)
 
 
 def build_telemetry_header(

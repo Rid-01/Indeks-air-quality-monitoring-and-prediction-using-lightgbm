@@ -35,9 +35,8 @@ from app.database import Database
 from app.forecaster import ForecasterService
 
 PARAM_TITLES = {
-    "eco2": "eCO2 (ppm)",
-    "tvoc": "TVOC (ppb)",
-    "dust": "Indeks Debu (µg/m³ est.)",
+    "eco2": "CO2 / eCO2 (ppm)",
+    "dust": "Indeks Debu / PM2.5 (µg/m³ est.)",
 }
 
 MODEL_ORDER = [
@@ -56,8 +55,8 @@ MODEL_COLORS = {
 
 
 def _plot_model_comparison(summary_df: pd.DataFrame, out_path: Path) -> None:
-    """Bar chart comparing mean MAE, RMSE, and MAPE across models for eCO2, TVOC, and Dust."""
-    fig, axes = plt.subplots(3, 3, figsize=(14, 10))
+    """Bar chart comparing mean MAE, RMSE, and MAPE across models for CO2 and Dust."""
+    fig, axes = plt.subplots(2, 3, figsize=(14, 7.2))
     fig.suptitle(
         "Perbandingan Rata-Rata Error (Horizon 1-6 Jam): LightGBM vs Random Forest vs Baseline",
         fontsize=13,
@@ -66,7 +65,7 @@ def _plot_model_comparison(summary_df: pd.DataFrame, out_path: Path) -> None:
     )
 
     metrics = [("mae", "MAE"), ("rmse", "RMSE"), ("mape_pct", "MAPE (%)")]
-    params = ["eco2", "tvoc", "dust"]
+    params = ["eco2", "dust"]
 
     for r_idx, param in enumerate(params):
         sub = summary_df[summary_df["parameter"] == param].set_index("model")
@@ -106,8 +105,8 @@ def _plot_model_comparison(summary_df: pd.DataFrame, out_path: Path) -> None:
 
 
 def _plot_error_by_horizon(detail_df: pd.DataFrame, out_path: Path) -> None:
-    """Line plot of RMSE across forecast horizons h = 1..6 hours for each parameter."""
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.6))
+    """Line plot of RMSE across forecast horizons h = 1..6 hours for CO2 and Dust."""
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.6))
     fig.suptitle(
         "Profil Kenaikan RMSE Berdasarkan Horizon Prediksi (1 s.d. 6 Jam ke Depan)",
         fontsize=13,
@@ -115,7 +114,7 @@ def _plot_error_by_horizon(detail_df: pd.DataFrame, out_path: Path) -> None:
         y=1.01,
     )
 
-    for idx, param in enumerate(["eco2", "tvoc", "dust"]):
+    for idx, param in enumerate(["eco2", "dust"]):
         ax = axes[idx]
         sub = detail_df[detail_df["parameter"] == param]
         for model_name in MODEL_ORDER:
@@ -143,7 +142,7 @@ def _plot_error_by_horizon(detail_df: pd.DataFrame, out_path: Path) -> None:
 
 def _plot_forecast_fan_chart(sample_traces: Dict[str, Dict[str, Any]], out_path: Path) -> None:
     """Plot actual vs LightGBM P50 + P10-P90 uncertainty band on a 72-hour test fold slice (h=3h)."""
-    fig, axes = plt.subplots(3, 1, figsize=(13, 9.5), sharex=True)
+    fig, axes = plt.subplots(2, 1, figsize=(13, 7.0), sharex=True)
     fig.suptitle(
         "Contoh Prediksi Uji (Horizon h = 3 Jam): Nilai Aktual vs LightGBM P50 & Pita Kuantil P10–P90",
         fontsize=12.5,
@@ -151,7 +150,7 @@ def _plot_forecast_fan_chart(sample_traces: Dict[str, Dict[str, Any]], out_path:
         y=0.98,
     )
 
-    for idx, param in enumerate(["eco2", "tvoc", "dust"]):
+    for idx, param in enumerate(["eco2", "dust"]):
         ax = axes[idx]
         tr = sample_traces[param]
         x = np.arange(len(tr["actual"]))
@@ -196,7 +195,7 @@ def _plot_forecast_fan_chart(sample_traces: Dict[str, Dict[str, Any]], out_path:
 def _plot_feature_importance(bundle: Dict[str, Any], out_path: Path) -> None:
     """Horizontal bar plot of top 12 features per IAQ target parameter."""
     importances = bundle.get("feature_importances", {})
-    fig, axes = plt.subplots(1, 3, figsize=(15, 5.5))
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5.5))
     fig.suptitle(
         "Top 12 Fitur Terpenting pada Model Direct Multi-Horizon LightGBM (Rata-Rata P50)",
         fontsize=12.5,
@@ -204,7 +203,7 @@ def _plot_feature_importance(bundle: Dict[str, Any], out_path: Path) -> None:
         y=1.01,
     )
 
-    for idx, param in enumerate(["eco2", "tvoc", "dust"]):
+    for idx, param in enumerate(["eco2", "dust"]):
         ax = axes[idx]
         top_items = list(importances.get(param, {}).items())[:12][::-1]
         names = [k for k, _ in top_items]
@@ -234,7 +233,8 @@ def _write_markdown_report(
         f"- **Versi Model Aktif:** `{bundle['version']}`",
         f"- **Jumlah Data Latih Valid:** `{bundle['train_hours']}` jam (~{bundle['train_hours'] / 24:.1f} hari)",
         "- **Skema Validasi:** `TimeSeriesSplit (5-fold expanding window, tanpa kebocoran masa depan)`",
-        "- **Strategi Multi-Horizon:** *Direct Multi-Horizon* (`3 parameter × 6 horizon × 3 kuantil = 54 model LightGBM`)",
+        "- **Strategi Multi-Horizon:** *Direct Multi-Horizon* (`2 parameter × 6 horizon × 3 kuantil = 36 model LightGBM`)",
+        "- **Fitur Input (4 Sensor Parameter):** `eco2_ppm` (MH-Z19C), `temp_c` (DHT11), `rh` (DHT11), dan `dust_ugm3` (Sharp GP2Y1010AU0F)",
         "",
         "## 1. Tabel Perbandingan Rata-Rata Metrik (Seluruh Horizon 1–6 Jam)",
         "",
@@ -242,7 +242,7 @@ def _write_markdown_report(
         "|---|---|---:|---:|---:|---:|",
     ]
 
-    for param in ["eco2", "tvoc", "dust"]:
+    for param in ["eco2", "dust"]:
         sub = summary_df[summary_df["parameter"] == param].set_index("model").reindex(MODEL_ORDER)
         for model_name, row in sub.iterrows():
             picp_str = (

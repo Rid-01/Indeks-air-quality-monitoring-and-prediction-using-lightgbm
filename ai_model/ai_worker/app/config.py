@@ -33,34 +33,20 @@ DEFAULT_THRESHOLDS: Dict[str, Any] = {
     },
     "hysteresis": {
         "eco2_ppm": 50.0,
-        "tvoc_ppb": 20.0,
         "dust_ugm3": 3.0,
-        "aqi_uba": 0,
     },
     "parameters": {
         "eco2_ppm": {
-            "label": "eCO2",
+            "label": "CO2 (MH-Z19C)",
             "unit": "ppm",
             "good_max": 1000.0,
             "moderate_max": 1500.0,
         },
-        "tvoc_ppb": {
-            "label": "TVOC",
-            "unit": "ppb",
-            "good_max": 220.0,
-            "moderate_max": 660.0,
-        },
         "dust_ugm3": {
-            "label": "Indeks Debu (estimasi)",
+            "label": "Indeks Debu / PM2.5 (estimasi)",
             "unit": "µg/m³ est.",
             "good_max": 35.0,
             "moderate_max": 75.0,
-        },
-        "aqi_uba": {
-            "label": "AQI-UBA (ENS160)",
-            "unit": "level (1-5)",
-            "good_max": 2,
-            "moderate_max": 3,
         },
     },
 }
@@ -158,15 +144,17 @@ def load_thresholds(path: Path | None = None) -> Dict[str, Any]:
             )
             return data
         raw = json.loads(target.read_text(encoding="utf-8"))
-        # Merge with defaults so missing keys never break evaluation
+        # Merge only active 4-feature threshold parameters (ignore legacy tvoc_ppb / aqi_uba)
         merged = copy.deepcopy(DEFAULT_THRESHOLDS)
-        merged.update({k: v for k, v in raw.items() if k != "parameters"})
+        merged.update({k: v for k, v in raw.items() if k not in ("parameters", "hysteresis")})
+        if "hysteresis" in raw and isinstance(raw["hysteresis"], dict):
+            for h_key, h_val in raw["hysteresis"].items():
+                if h_key in merged["hysteresis"]:
+                    merged["hysteresis"][h_key] = float(h_val)
         if "parameters" in raw and isinstance(raw["parameters"], dict):
             for param_key, param_cfg in raw["parameters"].items():
                 if param_key in merged["parameters"]:
                     merged["parameters"][param_key].update(param_cfg)
-                else:
-                    merged["parameters"][param_key] = param_cfg
         return merged
 
 
@@ -190,12 +178,8 @@ def save_thresholds(
                     raise ValueError(
                         f"Parameter '{key}': good_max ({good_max}) must be strictly less than moderate_max ({mod_max})."
                     )
-                if key == "aqi_uba":
-                    current["parameters"][key]["good_max"] = int(round(good_max))
-                    current["parameters"][key]["moderate_max"] = int(round(mod_max))
-                else:
-                    current["parameters"][key]["good_max"] = good_max
-                    current["parameters"][key]["moderate_max"] = mod_max
+                current["parameters"][key]["good_max"] = good_max
+                current["parameters"][key]["moderate_max"] = mod_max
 
         if "hysteresis" in updates and isinstance(updates["hysteresis"], dict):
             for key, val in updates["hysteresis"].items():

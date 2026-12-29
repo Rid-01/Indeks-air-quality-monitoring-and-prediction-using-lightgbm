@@ -41,10 +41,8 @@ class DashboardScreen extends ConsumerWidget {
     final sample = live.latest;
     final eval = sample != null
         ? thresholds.evaluateWorst(
-            eco2: sample.ens160Ok ? sample.eco2Ppm : null,
-            tvoc: sample.ens160Ok ? sample.tvocPpb : null,
+            eco2: sample.mhz19cOk ? sample.eco2Ppm : null,
             dust: sample.dustOk ? sample.dustUgm3 : null,
-            aqiUba: sample.ens160Ok ? sample.aqiUba : null,
           )
         : (overall: IaqCategory.baik, triggers: <String>[]);
 
@@ -160,13 +158,14 @@ class DashboardScreen extends ConsumerWidget {
                   children: [
                     SensorMetricCard(
                       metric: SensorMetricType.eco2,
-                      isSensorMissing: sample != null && !sample.ens160Ok,
-                      rawValue:
-                          (sample != null && sample.ens160Ok) ? sample.eco2Ppm : null,
-                      valueText: (sample != null && sample.ens160Ok)
+                      isSensorMissing: sample != null && !sample.mhz19cOk,
+                      rawValue: (sample != null && sample.mhz19cOk)
+                          ? sample.eco2Ppm
+                          : null,
+                      valueText: (sample != null && sample.mhz19cOk)
                           ? sample.eco2Ppm.toStringAsFixed(0)
                           : '--',
-                      category: (sample != null && sample.ens160Ok)
+                      category: (sample != null && sample.mhz19cOk)
                           ? thresholds.classifyMetric(
                               SensorMetricType.eco2,
                               sample.eco2Ppm,
@@ -180,31 +179,11 @@ class DashboardScreen extends ConsumerWidget {
                       onTap: () => _openDetail(context, SensorMetricType.eco2),
                     ),
                     SensorMetricCard(
-                      metric: SensorMetricType.tvoc,
-                      isSensorMissing: sample != null && !sample.ens160Ok,
-                      rawValue:
-                          (sample != null && sample.ens160Ok) ? sample.tvocPpb : null,
-                      valueText: (sample != null && sample.ens160Ok)
-                          ? sample.tvocPpb.toStringAsFixed(0)
-                          : '--',
-                      category: (sample != null && sample.ens160Ok)
-                          ? thresholds.classifyMetric(
-                              SensorMetricType.tvoc,
-                              sample.tvocPpb,
-                            )
-                          : null,
-                      goodMax: thresholds.tvocGoodMax,
-                      moderateMax: thresholds.tvocModerateMax,
-                      limitHint:
-                          'Aman <${thresholds.tvocGoodMax.toInt()} • Pekat >${thresholds.tvocModerateMax.toInt()} ppb',
-                      icon: Icons.air_rounded,
-                      onTap: () => _openDetail(context, SensorMetricType.tvoc),
-                    ),
-                    SensorMetricCard(
                       metric: SensorMetricType.dust,
                       isSensorMissing: sample != null && !sample.dustOk,
-                      rawValue:
-                          (sample != null && sample.dustOk) ? sample.dustUgm3 : null,
+                      rawValue: (sample != null && sample.dustOk)
+                          ? sample.dustUgm3
+                          : null,
                       valueText: (sample != null && sample.dustOk)
                           ? sample.dustUgm3.toStringAsFixed(1)
                           : '--',
@@ -222,46 +201,25 @@ class DashboardScreen extends ConsumerWidget {
                       onTap: () => _openDetail(context, SensorMetricType.dust),
                     ),
                     SensorMetricCard(
-                      metric: SensorMetricType.aqiUba,
-                      isSensorMissing: sample != null && !sample.ens160Ok,
-                      rawValue: (sample != null && sample.ens160Ok)
-                          ? sample.aqiUba.toDouble()
-                          : null,
-                      valueText: (sample != null && sample.ens160Ok)
-                          ? '${sample.aqiUba}'
-                          : '--',
-                      category: (sample != null && sample.ens160Ok)
-                          ? thresholds.classifyMetric(
-                              SensorMetricType.aqiUba,
-                              sample.aqiUba.toDouble(),
-                            )
-                          : null,
-                      goodMax: thresholds.aqiGoodMax.toDouble(),
-                      moderateMax: thresholds.aqiModerateMax.toDouble(),
-                      limitHint: 'Skor 1–2 Baik • 3 Sedang • 4–5 Buruk',
-                      icon: Icons.speed_rounded,
-                      onTap: () =>
-                          _openDetail(context, SensorMetricType.aqiUba),
-                    ),
-                    SensorMetricCard(
                       metric: SensorMetricType.temp,
-                      isSensorMissing: sample != null && !sample.aht21Ok,
-                      rawValue:
-                          (sample != null && sample.aht21Ok) ? sample.tempC : null,
-                      valueText: (sample != null && sample.aht21Ok)
+                      isSensorMissing: sample != null && !sample.dht11Ok,
+                      rawValue: (sample != null && sample.dht11Ok)
+                          ? sample.tempC
+                          : null,
+                      valueText: (sample != null && sample.dht11Ok)
                           ? sample.tempC.toStringAsFixed(1)
                           : '--',
                       category: null,
-                      limitHint: 'Kompensasi otomatis sensor ENS160',
+                      limitHint: 'Nyaman ruangan: 23°C – 28°C',
                       icon: Icons.thermostat_rounded,
                       onTap: () => _openDetail(context, SensorMetricType.temp),
                     ),
                     SensorMetricCard(
                       metric: SensorMetricType.rh,
-                      isSensorMissing: sample != null && !sample.aht21Ok,
+                      isSensorMissing: sample != null && !sample.dht11Ok,
                       rawValue:
-                          (sample != null && sample.aht21Ok) ? sample.rh : null,
-                      valueText: (sample != null && sample.aht21Ok)
+                          (sample != null && sample.dht11Ok) ? sample.rh : null,
+                      valueText: (sample != null && sample.dht11Ok)
                           ? sample.rh.toStringAsFixed(1)
                           : '--',
                       category: null,

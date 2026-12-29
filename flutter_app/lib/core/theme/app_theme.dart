@@ -153,12 +153,8 @@ class AppTheme {
     switch (metric) {
       case SensorMetricType.eco2:
         return const Color(0xFF0D9488); // Teal
-      case SensorMetricType.tvoc:
-        return const Color(0xFF0284C7); // Sky Blue
       case SensorMetricType.dust:
         return const Color(0xFF7C3AED); // Violet
-      case SensorMetricType.aqiUba:
-        return const Color(0xFF16A34A); // Emerald
       case SensorMetricType.temp:
         return const Color(0xFFF97316); // Warm Orange
       case SensorMetricType.rh:
@@ -170,17 +166,13 @@ class AppTheme {
   static String metricSubtitle(SensorMetricType metric) {
     switch (metric) {
       case SensorMetricType.eco2:
-        return 'Napas & kepadatan ruangan';
-      case SensorMetricType.tvoc:
-        return 'Bau & uap bahan kimia';
+        return 'Napas & sirkulasi CO2 ruangan';
       case SensorMetricType.dust:
         return 'Partikel debu & asap halus';
-      case SensorMetricType.aqiUba:
-        return 'Rapor langsung sensor (1–5)';
       case SensorMetricType.temp:
-        return 'Suhu kenyamanan kamar';
+        return 'Suhu kenyamanan kamar (DHT11)';
       case SensorMetricType.rh:
-        return 'Kadar uap air di udara';
+        return 'Kadar uap air di udara (DHT11)';
     }
   }
 }

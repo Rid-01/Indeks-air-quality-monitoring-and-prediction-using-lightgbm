@@ -733,15 +733,11 @@ bool MqttManager::publishAlertEvent(const AlertEventMsg& ev) {
 
   JsonArray triggers = doc["triggers"].to<JsonArray>();
   if (ev.trigEco2) triggers.add("eco2_ppm");
-  if (ev.trigTvoc) triggers.add("tvoc_ppb");
   if (ev.trigDust) triggers.add("dust_ugm3");
-  if (ev.trigAqi)  triggers.add("aqi_uba");
 
   JsonObject vals = doc["values"].to<JsonObject>();
   vals["eco2_ppm"]  = serialized(String(ev.eco2Ppm, 1));
-  vals["tvoc_ppb"]  = serialized(String(ev.tvocPpb, 1));
   vals["dust_ugm3"] = serialized(String(ev.dustUgm3, 2));
-  vals["aqi_uba"]   = ev.aqiUba;
 
   String msgText = String("Status kualitas udara berubah ") +
                    iaqLevelToString(ev.prevLevel) + " -> " + catLabel;
@@ -777,15 +773,12 @@ void MqttManager::_handleIncomingCommand(const char* payload, int length) {
     if (!params.isNull()) {
       next.eco2GoodMax = params["eco2_ppm"]["good_max"]     | next.eco2GoodMax;
       next.eco2ModMax  = params["eco2_ppm"]["moderate_max"] | next.eco2ModMax;
-      next.tvocGoodMax = params["tvoc_ppb"]["good_max"]     | next.tvocGoodMax;
-      next.tvocModMax  = params["tvoc_ppb"]["moderate_max"] | next.tvocModMax;
       next.dustGoodMax = params["dust_ugm3"]["good_max"]    | next.dustGoodMax;
       next.dustModMax  = params["dust_ugm3"]["moderate_max"]| next.dustModMax;
       _alertMgr.updateThresholds(next);
       Serial.printf(
-          "[MQTT] Updated thresholds via /cmd! eCO2(%.0f/%.0f) TVOC(%.0f/%.0f) Dust(%.0f/%.0f)\n",
+          "[MQTT] Updated thresholds via /cmd! eCO2(%.0f/%.0f) Dust(%.0f/%.0f)\n",
           next.eco2GoodMax, next.eco2ModMax,
-          next.tvocGoodMax, next.tvocModMax,
           next.dustGoodMax, next.dustModMax);
     }
   } else if (strcmp(cmd, "calibrate_dust") == 0) {

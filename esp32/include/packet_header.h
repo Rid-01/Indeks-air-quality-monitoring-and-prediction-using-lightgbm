@@ -32,9 +32,9 @@ inline String getHardwareChipIdHex() {
   return String(buf);
 }
 
-/// Build 3-bit sensor presence bitmask: bit2=ENS160, bit1=AHT21, bit0=Dust.
-inline uint8_t buildSensorMask(bool ensOk, bool ahtOk, bool dustOk) {
-  return static_cast<uint8_t>((ensOk ? 4 : 0) | (ahtOk ? 2 : 0) | (dustOk ? 1 : 0));
+/// Build 3-bit sensor presence bitmask: bit2=MH-Z19C, bit1=DHT11, bit0=Sharp Dust.
+inline uint8_t buildSensorMask(bool mhzOk, bool dhtOk, bool dustOk) {
+  return static_cast<uint8_t>((mhzOk ? 4 : 0) | (dhtOk ? 2 : 0) | (dustOk ? 1 : 0));
 }
 
 /// Attach verified `hdr` block onto a `/telemetry` JSON document.
@@ -44,11 +44,11 @@ inline void attachTelemetryHeader(
     uint32_t seq,
     uint32_t ts,
     bool valid,
-    bool ensOk,
-    bool ahtOk,
+    bool mhzOk,
+    bool dhtOk,
     bool dustOk,
     const String& chipId) {
-  const uint8_t mask = buildSensorMask(ensOk, ahtOk, dustOk);
+  const uint8_t mask = buildSensorMask(mhzOk, dhtOk, dustOk);
   String canonical;
   canonical.reserve(96);
   canonical += "T|";

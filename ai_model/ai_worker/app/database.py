@@ -1,4 +1,4 @@
-"""Thread-safe SQLite database manager using Write-Ahead Logging (WAL)."""
+"""Thread-safe SQLite database manager using Write-Ahead Logging (WAL) for the 4-feature IAQ schema."""
 
 from __future__ import annotations
 
@@ -27,8 +27,6 @@ CREATE TABLE IF NOT EXISTS telemetry_raw (
     temp_c REAL NOT NULL,
     rh REAL NOT NULL,
     eco2_ppm REAL NOT NULL,
-    tvoc_ppb REAL NOT NULL,
-    aqi_uba INTEGER NOT NULL,
     dust_ugm3 REAL NOT NULL,
     wifi_rssi INTEGER NOT NULL,
     received_at INTEGER NOT NULL
@@ -47,11 +45,8 @@ CREATE TABLE IF NOT EXISTS telemetry_hourly (
     rh_mean REAL NOT NULL,
     eco2_mean REAL NOT NULL,
     eco2_max REAL NOT NULL,
-    tvoc_mean REAL NOT NULL,
-    tvoc_max REAL NOT NULL,
     dust_mean REAL NOT NULL,
     dust_max REAL NOT NULL,
-    aqi_uba_max INTEGER NOT NULL,
     sample_count INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (device_id, hour_ts)
@@ -107,7 +102,7 @@ CREATE TABLE IF NOT EXISTS model_registry (
 
 
 class Database:
-    """Encapsulates SQLite connection lifecycle and IAQ persistence queries."""
+    """Encapsulates SQLite connection lifecycle and 4-feature IAQ persistence queries."""
 
     def __init__(self, db_path: Optional[Path] = None) -> None:
         self.db_path = db_path or get_settings().sqlite_db_path
@@ -134,18 +129,67 @@ class Database:
 
     def _init_schema(self) -> None:
         with self.connect() as conn:
+            # Automatically migrate legacy pre-v2 tables that still had `tvoc_ppb` / `tvoc_mean`
+            raw_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(telemetry_raw)").fetchall()
+            }
+            if "tvoc_ppb" in raw_cols or "aqi_uba" in raw_cols:
+                conn.executescript(
+                    """
+                    CREATE TABLE telemetry_raw_v2 (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        device_id TEXT NOT NULL,
+                        ts INTEGER NOT NULL,
+                        fw TEXT NOT NULL,
+                        valid INTEGER NOT NULL,
+                        temp_c REAL NOT NULL,
+                        rh REAL NOT NULL,
+                        eco2_ppm REAL NOT NULL,
+                        dust_ugm3 REAL NOT NULL,
+                        wifi_rssi INTEGER NOT NULL,
+                        received_at INTEGER NOT NULL
+                    );
+                    INSERT INTO telemetry_raw_v2 (
+                        id, device_id, ts, fw, valid, temp_c, rh,
+                        eco2_ppm, dust_ugm3, wifi_rssi, received_at
+                    )
+                    SELECT id, device_id, ts, fw, valid, temp_c, rh,
+                           eco2_ppm, dust_ugm3, wifi_rssi, received_at
+                    FROM telemetry_raw;
+                    DROP TABLE telemetry_raw;
+                    ALTER TABLE telemetry_raw_v2 RENAME TO telemetry_raw;
+                    DROP TABLE IF EXISTS telemetry_hourly;
+                    DROP TABLE IF EXISTS forecasts;
+                    """
+                )
+            else:
+                hourly_cols = {
+                    r["name"]
+                    for r in conn.execute(
+                        "PRAGMA table_info(telemetry_hourly)"
+                    ).fetchall()
+                }
+                if "tvoc_mean" in hourly_cols or "aqi_uba_max" in hourly_cols:
+                    conn.executescript(
+                        """
+                        DROP TABLE IF EXISTS telemetry_hourly;
+                        DROP TABLE IF EXISTS forecasts;
+                        """
+                    )
+
             conn.executescript(SCHEMA_SQL)
 
     def insert_telemetry(self, item: TelemetryPayload) -> None:
-        """Insert a single telemetry message and touch device_status."""
+        """Insert a single 4-feature telemetry message and touch device_status."""
         now = int(time.time())
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO telemetry_raw (
                     device_id, ts, fw, valid, temp_c, rh,
-                    eco2_ppm, tvoc_ppb, aqi_uba, dust_ugm3, wifi_rssi, received_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    eco2_ppm, dust_ugm3, wifi_rssi, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item.device_id,
@@ -155,8 +199,6 @@ class Database:
                     float(item.temp_c) if item.temp_c is not None else 0.0,
                     float(item.rh) if item.rh is not None else 0.0,
                     float(item.eco2_ppm) if item.eco2_ppm is not None else 0.0,
-                    float(item.tvoc_ppb) if item.tvoc_ppb is not None else 0.0,
-                    int(item.aqi_uba) if item.aqi_uba is not None else 1,
                     float(item.dust_ugm3) if item.dust_ugm3 is not None else 0.0,
                     item.wifi_rssi,
                     now,
@@ -178,19 +220,17 @@ class Database:
     def insert_telemetry_batch(
         self, rows: Iterable[Dict[str, Any]], clear_device_id: Optional[str] = None
     ) -> int:
-        """Bulk insert synthetic or backfilled telemetry records efficiently."""
+        """Bulk insert synthetic or backfilled 4-feature telemetry records efficiently."""
         now = int(time.time())
         prepared = [
             (
                 r["device_id"],
                 int(r["ts"]),
-                str(r.get("fw", "1.0.0-sim")),
+                str(r.get("fw", "2.0.0-sim")),
                 1 if r.get("valid", True) else 0,
                 float(r["temp_c"]),
                 float(r["rh"]),
                 float(r["eco2_ppm"]),
-                float(r["tvoc_ppb"]),
-                int(r["aqi_uba"]),
                 float(r["dust_ugm3"]),
                 int(r.get("wifi_rssi", -55)),
                 now,
@@ -213,8 +253,8 @@ class Database:
                 """
                 INSERT INTO telemetry_raw (
                     device_id, ts, fw, valid, temp_c, rh,
-                    eco2_ppm, tvoc_ppb, aqi_uba, dust_ugm3, wifi_rssi, received_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    eco2_ppm, dust_ugm3, wifi_rssi, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 prepared,
             )
@@ -277,7 +317,14 @@ class Database:
                 """,
                 (device_id,),
             ).fetchone()
-            return json.loads(row["payload_json"]) if row else None
+            if not row:
+                return None
+            decoded = json.loads(row["payload_json"])
+            # Ignore any legacy cached forecast containing removed tvoc fields
+            horizons = decoded.get("horizons") or []
+            if horizons and isinstance(horizons[0], dict) and "tvoc" in horizons[0]:
+                return None
+            return decoded
 
     def insert_alert(self, alert: AlertEvent) -> None:
         with self.connect() as conn:
@@ -348,7 +395,7 @@ class Database:
             row = conn.execute(
                 """
                 SELECT device_id, ts, fw, valid, temp_c, rh,
-                       eco2_ppm, tvoc_ppb, aqi_uba, dust_ugm3, wifi_rssi
+                       eco2_ppm, dust_ugm3, wifi_rssi
                 FROM telemetry_raw
                 WHERE device_id = ?
                 ORDER BY ts DESC, id DESC
@@ -384,7 +431,7 @@ class Database:
             sql = f"""
                 SELECT * FROM (
                     SELECT device_id, ts, fw, valid, temp_c, rh,
-                           eco2_ppm, tvoc_ppb, aqi_uba, dust_ugm3, wifi_rssi
+                           eco2_ppm, dust_ugm3, wifi_rssi
                     FROM telemetry_raw
                     WHERE {' AND '.join(clauses)}
                     ORDER BY ts DESC
@@ -412,8 +459,7 @@ class Database:
         sql = f"""
             SELECT * FROM (
                 SELECT device_id, hour_ts, temp_c_mean, rh_mean,
-                       eco2_mean, eco2_max, tvoc_mean, tvoc_max,
-                       dust_mean, dust_max, aqi_uba_max, sample_count
+                       eco2_mean, eco2_max, dust_mean, dust_max, sample_count
                 FROM telemetry_hourly
                 WHERE {' AND '.join(clauses)}
                 ORDER BY hour_ts DESC

@@ -258,17 +258,12 @@ class ForecastScreen extends ConsumerWidget {
                     segments: const [
                       ButtonSegment(
                         value: SensorMetricType.eco2,
-                        label: Text('eCO2'),
+                        label: Text('CO2 (MH-Z19C)'),
                         icon: Icon(Icons.co2_rounded, size: 17),
                       ),
                       ButtonSegment(
-                        value: SensorMetricType.tvoc,
-                        label: Text('TVOC'),
-                        icon: Icon(Icons.air_rounded, size: 17),
-                      ),
-                      ButtonSegment(
                         value: SensorMetricType.dust,
-                        label: Text('Debu'),
+                        label: Text('Debu / PM2.5'),
                         icon: Icon(Icons.blur_on_rounded, size: 17),
                       ),
                     ],
@@ -384,21 +379,14 @@ class ForecastScreen extends ConsumerWidget {
                               children: [
                                 Expanded(
                                   child: _HorizonParamColumn(
-                                    label: 'eCO2 (ppm)',
+                                    label: 'CO2 (ppm)',
                                     band: h.eco2,
                                     decimals: 0,
                                   ),
                                 ),
                                 Expanded(
                                   child: _HorizonParamColumn(
-                                    label: 'TVOC (ppb)',
-                                    band: h.tvoc,
-                                    decimals: 0,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: _HorizonParamColumn(
-                                    label: 'Debu (µg/m³)',
+                                    label: 'Debu / PM2.5 (µg/m³)',
                                     band: h.dust,
                                     decimals: 1,
                                   ),
@@ -479,10 +467,6 @@ class _ForecastFanChart extends StatelessWidget {
     }
 
     final (goodLimit, modLimit) = switch (metric) {
-      SensorMetricType.tvoc => (
-        thresholds.tvocGoodMax,
-        thresholds.tvocModerateMax
-      ),
       SensorMetricType.dust => (
         thresholds.dustGoodMax,
         thresholds.dustModerateMax

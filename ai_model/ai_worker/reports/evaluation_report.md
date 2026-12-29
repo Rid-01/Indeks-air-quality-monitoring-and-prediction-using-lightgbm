@@ -1,27 +1,24 @@
 # Laporan Evaluasi Model Prediksi Kualitas Udara (Horizon 1–6 Jam)
 
 - **Device ID:** `sim-01`
-- **Versi Model Aktif:** `lightgbm_v1`
+- **Versi Model Aktif:** `lightgbm_v2`
 - **Jumlah Data Latih Valid:** `720` jam (~30.0 hari)
 - **Skema Validasi:** `TimeSeriesSplit (5-fold expanding window, tanpa kebocoran masa depan)`
-- **Strategi Multi-Horizon:** *Direct Multi-Horizon* (`3 parameter × 6 horizon × 3 kuantil = 54 model LightGBM`)
+- **Strategi Multi-Horizon:** *Direct Multi-Horizon* (`2 parameter × 6 horizon × 3 kuantil = 36 model LightGBM`)
+- **Fitur Input (4 Sensor Parameter):** `eco2_ppm` (MH-Z19C), `temp_c` (DHT11), `rh` (DHT11), dan `dust_ugm3` (Sharp GP2Y1010AU0F)
 
 ## 1. Tabel Perbandingan Rata-Rata Metrik (Seluruh Horizon 1–6 Jam)
 
 | Parameter | Model | MAE | RMSE | MAPE (%) | Cakupan P10–P90 (%) |
 |---|---|---:|---:|---:|---:|
-| eCO2 (ppm) | Persistence | 523.900 | 729.620 | 35.85% | - |
-| eCO2 (ppm) | Seasonal Naive (24h) | 291.150 | 508.081 | 20.13% | - |
-| eCO2 (ppm) | Random Forest | 183.270 | 312.167 | 11.20% | - |
-| eCO2 (ppm) | **LightGBM (P50)** | **188.932** | **321.355** | **12.07%** | 58.96% |
-| TVOC (ppb) | Persistence | 62.473 | 95.815 | 45.45% | - |
-| TVOC (ppb) | Seasonal Naive (24h) | 45.763 | 78.623 | 31.13% | - |
-| TVOC (ppb) | Random Forest | 42.856 | 63.411 | 32.10% | - |
-| TVOC (ppb) | **LightGBM (P50)** | **33.534** | **61.612** | **20.17%** | 59.24% |
-| Indeks Debu (µg/m³ est.) | Persistence | 6.615 | 9.765 | 28.19% | - |
-| Indeks Debu (µg/m³ est.) | Seasonal Naive (24h) | 4.749 | 8.070 | 19.05% | - |
-| Indeks Debu (µg/m³ est.) | Random Forest | 3.713 | 5.927 | 15.14% | - |
-| Indeks Debu (µg/m³ est.) | **LightGBM (P50)** | **3.169** | **5.839** | **11.49%** | 62.55% |
+| CO2 / eCO2 (ppm) | Persistence | 510.178 | 718.187 | 34.59% | - |
+| CO2 / eCO2 (ppm) | Seasonal Naive (24h) | 293.449 | 519.878 | 20.03% | - |
+| CO2 / eCO2 (ppm) | Random Forest | 218.716 | 355.309 | 13.77% | - |
+| CO2 / eCO2 (ppm) | **LightGBM (P50)** | **201.261** | **341.361** | **12.56%** | 61.59% |
+| Indeks Debu / PM2.5 (µg/m³ est.) | Persistence | 6.517 | 9.698 | 27.39% | - |
+| Indeks Debu / PM2.5 (µg/m³ est.) | Seasonal Naive (24h) | 4.880 | 7.909 | 20.16% | - |
+| Indeks Debu / PM2.5 (µg/m³ est.) | Random Forest | 4.276 | 6.276 | 17.90% | - |
+| Indeks Debu / PM2.5 (µg/m³ est.) | **LightGBM (P50)** | **3.602** | **6.064** | **13.53%** | 58.38% |
 
 ## 2. Grafik Evaluasi yang Dihasilkan
 

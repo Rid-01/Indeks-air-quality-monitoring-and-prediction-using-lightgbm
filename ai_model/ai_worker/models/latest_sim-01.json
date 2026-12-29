@@ -1,7 +1,7 @@
 {
-  "version": "lightgbm_v6",
+  "version": "lightgbm_v2",
   "device_id": "sim-01",
-  "trained_at": 1798303217,
-  "train_hours": 841,
-  "artifact_path": "lightgbm_v6.joblib"
+  "trained_at": 1798473811,
+  "train_hours": 720,
+  "artifact_path": "lightgbm_v2.joblib"
 }

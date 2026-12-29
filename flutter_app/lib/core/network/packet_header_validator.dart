@@ -69,22 +69,25 @@ class PacketHeaderValidator {
     return h.toRadixString(16).toUpperCase().padLeft(8, '0');
   }
 
-  /// Build 3-bit sensor presence bitmask: bit2 (4) = ENS160, bit1 (2) = AHT21, bit0 (1) = Sharp Dust.
+  /// Build 3-bit sensor presence bitmask: bit2 (4) = MH-Z19C, bit1 (2) = DHT11, bit0 (1) = Sharp Dust.
   static int extractSensorMask(Map<String, dynamic> data) {
     final sOk = data['sensor_ok'];
-    bool ensOk;
-    bool ahtOk;
+    bool mhzOk;
+    bool dhtOk;
     bool dustOk;
     if (sOk is Map) {
-      ensOk = sOk['ens160'] == true;
-      ahtOk = sOk['aht21'] == true;
+      mhzOk = (sOk['mhz19c'] ?? sOk['ens160']) == true;
+      dhtOk = (sOk['dht11'] ?? sOk['aht21']) == true;
       dustOk = sOk['dust'] == true;
     } else {
-      ensOk = data['eco2_ppm'] != null && data['tvoc_ppb'] != null;
-      ahtOk = data['temp_c'] != null && data['rh'] != null;
-      dustOk = data['dust_ugm3'] != null;
+      mhzOk = data['eco2_ppm'] != null || data['eco2'] != null;
+      dhtOk = (data['temp_c'] != null || data['temp'] != null) &&
+          (data['rh'] != null || data['hum'] != null);
+      dustOk = data['dust_ugm3'] != null ||
+          data['dust'] != null ||
+          data['pm25'] != null;
     }
-    return (ensOk ? 4 : 0) | (ahtOk ? 2 : 0) | (dustOk ? 1 : 0);
+    return (mhzOk ? 4 : 0) | (dhtOk ? 2 : 0) | (dustOk ? 1 : 0);
   }
 
   /// Build signed `hdr` map for simulation loopback packets (`sim-*` devices only).

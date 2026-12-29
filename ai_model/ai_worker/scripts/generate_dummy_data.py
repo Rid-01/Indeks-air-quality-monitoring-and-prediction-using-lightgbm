@@ -34,7 +34,7 @@ if str(WORKER_ROOT) not in sys.path:
 from app.aggregator import aggregate_telemetry_hourly
 from app.config import get_settings, load_thresholds
 from app.database import Database
-from app.iaq import HysteresisAlertTracker, derive_ens160_aqi_uba
+from app.iaq import HysteresisAlertTracker
 from app.schemas import AlertEvent
 
 
@@ -144,10 +144,9 @@ def generate_synthetic_records(
     day_jitters = rng.normal(0.0, 0.35, size=num_days)
     day_crowd_boosts = rng.choice([0, 0, 0, 1, 2], size=num_days)
 
-    # State variables for continuous physical evolution
+    # State variables for continuous physical evolution (4 active features: CO2, Temp, RH, Dust)
     outdoor_co2 = 418.0
     eco2_state = 480.0
-    tvoc_spike_state = 0.0
     dust_spike_state = 0.0
     weather_temp_drift = 0.0
     weather_rh_drift = 0.0
@@ -191,26 +190,11 @@ def generate_synthetic_records(
             crowd_boost=int(day_crowd_boosts[day_idx]),
         )
 
-        # Physical mass-balance step (1 minute) for eCO2
+        # Physical mass-balance step (1 minute) for CO2 (MH-Z19C NDIR)
         # Generation ~ 11.5 ppm/min per occupant equivalent in a ~35 m^3 room
         co2_generation = 11.5 * occ + rng.normal(0.0, 0.8)
         eco2_state += co2_generation - vent_rate * (eco2_state - outdoor_co2)
         eco2_state = max(outdoor_co2 - 10.0, eco2_state)
-
-        # TVOC dynamics: baseline outgassing (increases with temp & occupancy) + sporadic spikes
-        # Cooking/spray probability higher during morning (07-08:30) and evening (18-20:30)
-        if 7.0 <= local_hour <= 8.5 or 18.0 <= local_hour <= 20.5:
-            voc_event_prob = 0.0045
-        else:
-            voc_event_prob = 0.0007
-        if rng.random() < voc_event_prob:
-            tvoc_spike_state += float(rng.uniform(180.0, 720.0))
-        # Decay spike with ~45 min time constant + faster decay when ventilation is high
-        tvoc_spike_state *= max(0.85, 1.0 - (0.016 + 0.45 * vent_rate))
-
-        temp_outgassing_factor = 1.0 + 0.06 * (true_temp - 26.0)
-        tvoc_baseline = (52.0 + 38.0 * occ) * max(0.75, temp_outgassing_factor)
-        true_tvoc = max(15.0, tvoc_baseline + tvoc_spike_state)
 
         # Dust dynamics: baseline + activity resuspension + window/sweeping spikes
         if (7.0 <= local_hour <= 9.0) or (16.5 <= local_hour <= 18.5):
@@ -231,23 +215,17 @@ def generate_synthetic_records(
 
         is_valid = not bool(warmup_mask[m])
 
-        # Add realistic sensor measurement noise
-        meas_temp = round(float(true_temp + rng.normal(0.0, 0.15)), 2)
-        meas_rh = round(float(np.clip(true_rh + rng.normal(0.0, 0.6), 25.0, 96.0)), 2)
+        # Add realistic sensor measurement noise (DHT11 + MH-Z19C + Sharp GP2Y1010AU0F)
+        meas_temp = round(float(true_temp + rng.normal(0.0, 0.2)), 2)
+        meas_rh = round(float(np.clip(true_rh + rng.normal(0.0, 0.8), 25.0, 96.0)), 2)
 
         if is_valid:
             meas_eco2 = round(
                 float(max(400.0, eco2_state + rng.normal(0.0, 14.0))), 1
             )
-            meas_tvoc = round(
-                float(max(5.0, true_tvoc + rng.normal(0.0, 9.0))), 1
-            )
-            meas_aqi = derive_ens160_aqi_uba(meas_eco2, meas_tvoc)
         else:
-            # ENS160 warm-up phase outputs uncalibrated placeholder readings and valid=False
+            # MH-Z19C preheat phase outputs uncalibrated 400 ppm placeholder and valid=False
             meas_eco2 = 400.0
-            meas_tvoc = 0.0
-            meas_aqi = 1
 
         meas_dust = round(
             float(max(1.0, true_dust + rng.normal(0.0, 1.8))), 2
@@ -257,13 +235,11 @@ def generate_synthetic_records(
         record = {
             "device_id": device_id,
             "ts": ts,
-            "fw": "1.0.0-sim",
+            "fw": "2.0.0-sim",
             "valid": is_valid,
             "temp_c": meas_temp,
             "rh": meas_rh,
             "eco2_ppm": meas_eco2,
-            "tvoc_ppb": meas_tvoc,
-            "aqi_uba": meas_aqi,
             "dust_ugm3": meas_dust,
             "wifi_rssi": wifi_rssi,
         }
@@ -273,9 +249,7 @@ def generate_synthetic_records(
         if is_valid and (m % 5 == 0):
             vals = {
                 "eco2_ppm": meas_eco2,
-                "tvoc_ppb": meas_tvoc,
                 "dust_ugm3": meas_dust,
-                "aqi_uba": float(meas_aqi),
             }
             new_cat, prev_cat, changed, triggers = alert_tracker.update(vals, thresholds)
             if changed and new_cat in ("Sedang", "Buruk"):
@@ -289,9 +263,7 @@ def generate_synthetic_records(
                         triggers=triggers,
                         values={
                             "eco2_ppm": meas_eco2,
-                            "tvoc_ppb": meas_tvoc,
                             "dust_ugm3": meas_dust,
-                            "aqi_uba": float(meas_aqi),
                         },
                         message=f"Status kualitas udara berubah {prev_cat} -> {new_cat} (pemicu: {trig_str})",
                     )

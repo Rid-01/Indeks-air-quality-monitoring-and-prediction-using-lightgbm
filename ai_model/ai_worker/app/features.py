@@ -1,8 +1,9 @@
 """
-Time-series feature engineering for 1-6 hour direct multi-horizon IAQ forecasting.
+Time-series feature engineering for 1-6 hour direct multi-horizon IAQ forecasting
+using the 4 active sensor features: CO2 (`eco2`), Temperature (`temp_c`), Humidity (`rh`), and Dust (`dust`).
 
 Constructs strictly causal features at origin hour `t`:
-  - Lags: 1, 2, 3, 6, 12, 24 hours for targets (eCO2, TVOC, Dust) & covariates (Temp, RH)
+  - Lags: 1, 2, 3, 6, 12, 24 hours for targets (CO2, Dust) & covariates (Temp, RH)
   - Rolling statistics: rolling mean and std over 3, 6, 12, 24 hour windows
   - Trend differences (momentum): 1h, 3h, 6h, and 24h deltas
   - Cyclical calendar encodings: sin/cos of local hour-of-day and day-of-week + weekend flag
@@ -18,13 +19,11 @@ import pandas as pd
 
 TARGET_COLUMNS: Dict[str, str] = {
     "eco2": "eco2_mean",
-    "tvoc": "tvoc_mean",
     "dust": "dust_mean",
 }
 
 PHYSICAL_LOWER_BOUNDS: Dict[str, float] = {
     "eco2": 400.0,
-    "tvoc": 0.0,
     "dust": 0.0,
 }
 
@@ -40,8 +39,7 @@ def prepare_regular_hourly_grid(
 ) -> pd.DataFrame:
     """
     Convert hourly SQLite records into a regular 1-hour UTC DatetimeIndex grid.
-    Short outages (<= `max_interp_gap_hours`) are linearly interpolated using past/adjacent
-    points during batch grid construction; longer gaps stay NaN so corrupted windows drop cleanly.
+    Short outages (<= `max_interp_gap_hours`) are causally forward-filled; longer gaps stay NaN.
     """
     if not hourly_rows:
         return pd.DataFrame()
@@ -56,11 +54,8 @@ def prepare_regular_hourly_grid(
         "rh_mean",
         "eco2_mean",
         "eco2_max",
-        "tvoc_mean",
-        "tvoc_max",
         "dust_mean",
         "dust_max",
-        "aqi_uba_max",
         "sample_count",
     ]
     existing_num_cols = [c for c in numeric_cols if c in df.columns]
@@ -74,7 +69,6 @@ def prepare_regular_hourly_grid(
     grid = df[existing_num_cols].reindex(full_idx)
     grid["is_observed"] = grid["eco2_mean"].notna().astype(int)
 
-    # Causally safe short-gap fill: forward fill up to `max_interp_gap_hours` so no future value leaks backward!
     interp_cols = [c for c in existing_num_cols if c != "sample_count"]
     grid[interp_cols] = grid[interp_cols].ffill(limit=max_interp_gap_hours)
     grid["sample_count"] = grid["sample_count"].fillna(0).astype(int)
@@ -88,7 +82,7 @@ def build_feature_frame(
 ) -> Tuple[pd.DataFrame, List[str]]:
     """
     Compute all lag, rolling, trend-difference, cyclical time, and environmental features
-    from a regular 1-hour DataFrame produced by `prepare_regular_hourly_grid`.
+    from the 4 active sensor parameters (`eco2`, `dust`, `temp_c`, `rh`).
     Returns (df_with_features, ordered_feature_column_names).
     """
     if hourly_grid.empty:
@@ -161,19 +155,12 @@ def build_supervised_dataset(
     horizon: int,
 ) -> Tuple[pd.DataFrame, pd.Series, pd.Series, pd.Series]:
     """
-    Build leak-free supervised learning arrays for a specific `target_key` ('eco2'|'tvoc'|'dust')
+    Build leak-free supervised learning arrays for `target_key` ('eco2' | 'dust')
     and forecast `horizon` (1..6 hours ahead).
-
-    Returns:
-      - X: Feature DataFrame at origin time t
-      - y: Ground-truth target at t + horizon
-      - y_persistence: Baseline Persistence prediction (y_t)
-      - y_seasonal_naive: Baseline Seasonal Naive prediction (y_{t + horizon - 24})
     """
     target_col = TARGET_COLUMNS[target_key]
     y_target = featured_df[target_col].shift(-horizon)
     y_persist = featured_df[target_col]
-    # Exact same hour yesterday relative to (t + h) is t - (24 - h), which is already observed at t!
     seasonal_lag = 24 - horizon
     y_seasonal = featured_df[target_col].shift(seasonal_lag)
 

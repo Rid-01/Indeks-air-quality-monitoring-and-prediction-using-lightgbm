@@ -296,15 +296,24 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
           return;
         }
 
-        // Detect ESP32 reboot vs out-of-order LittleFS offline-buffer replay:
-        // If seq drops back to <= 3 after higher sequences, the ESP32 rebooted -> reset sequence tracker.
+        // Detect ESP32 reboot vs out-of-order LittleFS offline-buffer replay.
+        // A reboot restarts seq from 1, but the first packets are often buffered while
+        // Wi-Fi/MQTT connects, so the first live seq may already be > 3. Therefore a lower
+        // seq that carries a NEWER timestamp than the dashboard is treated as a reboot.
+        final latestTs = state.latest?.ts;
+        final bool newerThanDashboard = latestTs == null || sample.ts > latestTs;
+        final bool olderThanDashboard =
+            latestTs != null && sample.ts + 2 < latestTs;
         if (_lastLiveChipId != hdr.chipId ||
-            (hdr.seq <= 3 && _highestLiveSeq > 8)) {
+            (hdr.seq <= 3 && _highestLiveSeq > 8) ||
+            (hdr.seq < _highestLiveSeq && newerThanDashboard)) {
           _lastLiveChipId = hdr.chipId;
           _highestLiveSeq = 0;
         }
 
-        if (hdr.seq < _highestLiveSeq) {
+        // Historical when seq is behind the live tracker, or when a buffered packet from a
+        // previous session (higher seq after reset) carries an older timestamp.
+        if (hdr.seq < _highestLiveSeq || olderThanDashboard) {
           // Out-of-order historical packet flushed from LittleFS offline buffer:
           // Save to local Drift history cache ONLY — never overwrite fresher live dashboard state!
           debugPrint(
@@ -377,8 +386,9 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
         }
         final st = check.payload!['status']?.toString().toLowerCase();
         final online = st == 'online';
-        // Fresh online announcement with low seq indicates ESP32 just booted
-        if (online && (check.header?.seq ?? 99) <= 2) {
+        // Every signed "online" announcement marks a new broker session (boot or reconnect):
+        // reset the sequence tracker so fresh live packets are never mistaken for replays.
+        if (online) {
           _highestLiveSeq = 0;
         }
         state = state.copyWith(
@@ -434,9 +444,7 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
     final thresholds = _ref.read(thresholdsProvider);
     final eval = thresholds.evaluateWorst(
       eco2: sample.eco2Ppm,
-      tvoc: sample.tvocPpb,
       dust: sample.dustUgm3,
-      aqiUba: sample.aqiUba,
     );
     try {
       await _ref.read(localCacheDbProvider).cacheHistoryPoints(
@@ -448,9 +456,7 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
             tempC: sample.tempC,
             rh: sample.rh,
             eco2Ppm: sample.eco2Ppm,
-            tvocPpb: sample.tvocPpb,
             dustUgm3: sample.dustUgm3,
-            aqiUba: sample.aqiUba,
             category: eval.overall,
           ),
         ],
@@ -467,9 +473,7 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
     final thresholds = _ref.read(thresholdsProvider);
     final eval = thresholds.evaluateWorst(
       eco2: sample.eco2Ppm,
-      tvoc: sample.tvocPpb,
       dust: sample.dustUgm3,
-      aqiUba: sample.aqiUba,
     );
 
     // Save raw point into local Drift cache so History 1h works offline immediately
@@ -483,9 +487,7 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
             tempC: sample.tempC,
             rh: sample.rh,
             eco2Ppm: sample.eco2Ppm,
-            tvocPpb: sample.tvocPpb,
             dustUgm3: sample.dustUgm3,
-            aqiUba: sample.aqiUba,
             category: eval.overall,
           ),
         ],
@@ -501,23 +503,17 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
     IaqCategory next = prev;
 
     if (eval.overall.rank > prev.rank) {
-      // Escalate immediately on threshold breach
       next = eval.overall;
     } else if (eval.overall.rank < prev.rank) {
-      // De-escalate only when comfortably below threshold (simple 5% hysteresis margin)
       final hystCheck = thresholds.copyWith(
         eco2GoodMax: thresholds.eco2GoodMax - 50,
         eco2ModerateMax: thresholds.eco2ModerateMax - 50,
-        tvocGoodMax: thresholds.tvocGoodMax - 20,
-        tvocModerateMax: thresholds.tvocModerateMax - 20,
         dustGoodMax: thresholds.dustGoodMax - 3,
         dustModerateMax: thresholds.dustModerateMax - 3,
       );
       final deEval = hystCheck.evaluateWorst(
         eco2: sample.eco2Ppm,
-        tvoc: sample.tvocPpb,
         dust: sample.dustUgm3,
-        aqiUba: sample.aqiUba,
       );
       if (deEval.overall.rank < prev.rank) {
         next = deEval.overall;
@@ -537,7 +533,7 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
           prevCategory: prev,
           triggers: eval.triggers,
           message:
-              'Kualitas udara naik ke ${next.label} (pemicu: $trigText — eCO2 ${sample.eco2Ppm.toStringAsFixed(0)} ppm, TVOC ${sample.tvocPpb.toStringAsFixed(0)} ppb, Debu ${sample.dustUgm3.toStringAsFixed(1)} µg/m³).',
+              'Kualitas udara naik ke ${next.label} (pemicu: $trigText — CO2 ${sample.eco2Ppm.toStringAsFixed(0)} ppm, Debu ${sample.dustUgm3.toStringAsFixed(1)} µg/m³).',
         );
         await _ref.read(alertsProvider.notifier).ingestLiveAlert(
               alert,
@@ -551,7 +547,6 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
   bool publishLoopbackTestPacket() {
     final s = _ref.read(settingsProvider);
     if (!s.isSimulationMode) {
-      // Never inject fake packets onto a physical hardware device topic (e.g. esp32-01)
       return false;
     }
     final topic = IaqDefaults.telemetryTopic(s.topicPrefix, s.deviceId);
@@ -568,18 +563,16 @@ class LiveIaqNotifier extends StateNotifier<LiveIaqState> {
       'hdr': hdr,
       'device_id': s.deviceId,
       'ts': nowSec,
-      'fw': '1.1.0-loopback',
+      'fw': '2.0.0-loopback',
       'valid': true,
       'sensor_ok': {
-        'ens160': true,
-        'aht21': true,
+        'mhz19c': true,
+        'dht11': true,
         'dust': true,
       },
       'temp_c': 27.8,
       'rh': 63.5,
       'eco2_ppm': 645,
-      'tvoc_ppb': 138,
-      'aqi_uba': 2,
       'dust_ugm3': 21.4,
       'wifi_rssi': -52,
     });

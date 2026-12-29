@@ -15,9 +15,7 @@ void main() {
       const cfg = ThresholdConfig();
       final res = cfg.evaluateWorst(
         eco2: 780,
-        tvoc: 310,
         dust: 82,
-        aqiUba: 2,
       );
       expect(res.overall, IaqCategory.buruk);
       expect(res.triggers, contains('Debu'));
@@ -35,16 +33,14 @@ void main() {
         'device_id': 'esp32-01',
         'ts': 1734350000,
         'valid': false,
-        'sensor_ok': {'ens160': false, 'aht21': false, 'dust': true},
+        'sensor_ok': {'mhz19c': false, 'dht11': false, 'dust': true},
         'temp_c': null,
         'rh': null,
         'eco2_ppm': null,
-        'tvoc_ppb': null,
-        'aqi_uba': null,
         'dust_ugm3': 22.5,
       });
-      expect(unplugged.ens160Ok, isFalse);
-      expect(unplugged.aht21Ok, isFalse);
+      expect(unplugged.mhz19cOk, isFalse);
+      expect(unplugged.dht11Ok, isFalse);
       expect(unplugged.dustOk, isTrue);
       expect(unplugged.isMetricOk(SensorMetricType.eco2), isFalse);
       expect(unplugged.isMetricOk(SensorMetricType.dust), isTrue);
@@ -85,7 +81,7 @@ void main() {
         'device_id': 'sim-01',
         'ts': 1797580000,
         'valid': true,
-        'sensor_ok': {'ens160': true, 'aht21': true, 'dust': true},
+        'sensor_ok': {'mhz19c': true, 'dht11': true, 'dust': true},
       }, 'sim-01');
       expect(validOnSim.valid, isTrue);
 
@@ -106,7 +102,7 @@ void main() {
         'device_id': 'esp32-01',
         'ts': 1797580000,
         'valid': true,
-        'sensor_ok': {'ens160': true, 'aht21': true, 'dust': true},
+        'sensor_ok': {'mhz19c': true, 'dht11': true, 'dust': true},
       }, 'esp32-01');
       expect(validEsp.valid, isTrue);
       expect(validEsp.header?.seq, 7);
@@ -153,12 +149,10 @@ void main() {
         'valid': false,
         'warmup_rem_s': 135,
         'warmup_total_s': 180,
-        'sensor_ok': {'ens160': true, 'aht21': true, 'dust': true},
+        'sensor_ok': {'mhz19c': true, 'dht11': true, 'dust': true},
         'temp_c': 28.5,
         'rh': 60.0,
         'eco2_ppm': 440,
-        'tvoc_ppb': 35,
-        'aqi_uba': 1,
         'dust_ugm3': 1.2,
       });
       expect(sample.warmupRemainingSec, 135);

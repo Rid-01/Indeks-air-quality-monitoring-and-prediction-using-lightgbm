@@ -5,7 +5,6 @@
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
-#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include "alert_manager.h"
@@ -17,15 +16,14 @@
 #include "secrets.h"
 #include "sensor_driver.h"
 
-static SemaphoreHandle_t gI2cMutex           = nullptr;
-static QueueHandle_t     gAlertQueue         = nullptr;
-static QueueHandle_t     gMqttSampleQueue    = nullptr;
-static QueueHandle_t     gAlertPublishQueue  = nullptr;
+static QueueHandle_t gAlertQueue        = nullptr;
+static QueueHandle_t gMqttSampleQueue   = nullptr;
+static QueueHandle_t gAlertPublishQueue = nullptr;
 
-static SensorDriver*     gSensorDriver       = nullptr;
-static AlertManager      gAlertManager;
-static OfflineBuffer     gOfflineBuffer;
-static MqttManager       gMqttManager(gAlertManager, gOfflineBuffer);
+static SensorDriver  gSensorDriver;
+static AlertManager  gAlertManager;
+static OfflineBuffer gOfflineBuffer;
+static MqttManager   gMqttManager(gAlertManager, gOfflineBuffer);
 
 static float computeMean(const float* values, size_t count) {
   if (count == 0) return 0.0f;
@@ -55,7 +53,7 @@ static void Task_Sensor(void* pvParameters) {
     while (Serial.available() > 0) {
       char ch = static_cast<char>(Serial.read());
       if (ch == 'c' || ch == 'C') {
-        gSensorDriver->calibrateCleanAirBaseline(40);
+        gSensorDriver.calibrateCleanAirBaseline(40);
       } else if (ch == 's' || ch == 'S') {
         Serial.printf(
             "[Diag] Heap=%u B | WiFi=%s (%d dBm, drops=%u) | MQTT=%s (drops=%u, QoS1 PUBACKs=%u) | OfflineBuf=%u | Vo_clean=%.3f V\n",
@@ -67,15 +65,15 @@ static void Task_Sensor(void* pvParameters) {
             static_cast<unsigned>(gMqttManager.getMqttDisconnectCount()),
             static_cast<unsigned>(gMqttManager.getPubAckCount()),
             static_cast<unsigned>(gOfflineBuffer.count()),
-            gSensorDriver->getCleanAirBaseline());
+            gSensorDriver.getCleanAirBaseline());
       }
     }
 
     if (gMqttManager.consumeCalibrationRequest()) {
-      gSensorDriver->calibrateCleanAirBaseline(40);
+      gSensorDriver.calibrateCleanAirBaseline(40);
     }
 
-    SensorSample sample = gSensorDriver->readSample(gMqttManager.getUnixEpoch());
+    SensorSample sample = gSensorDriver.readSample(gMqttManager.getUnixEpoch());
 
     if (xQueueSend(gAlertQueue, &sample, 0) != pdTRUE) {
       SensorSample dropped;
@@ -90,36 +88,35 @@ static void Task_Sensor(void* pvParameters) {
     }
 
     // Print clear per-sensor status so disconnected wires immediately show NO DATA
-    char ensBuf[44];
-    char ahtBuf[36];
+    char mhzBuf[40];
+    char dhtBuf[36];
     char dustBuf[56];
 
-    if (sample.ensOk) {
-      snprintf(ensBuf, sizeof(ensBuf), "eCO2=%4.0fppm TVOC=%4.0fppb AQI=%u",
-               sample.eco2Ppm, sample.tvocPpb, sample.aqiUba);
+    if (sample.mhzOk) {
+      snprintf(mhzBuf, sizeof(mhzBuf), "CO2=%4.0fppm", sample.eco2Ppm);
     } else {
-      snprintf(ensBuf, sizeof(ensBuf), "ENS160=NO DATA(check sensor)");
+      snprintf(mhzBuf, sizeof(mhzBuf), "MH-Z19C=NO DATA(check UART 8/9)");
     }
 
-    if (sample.ahtOk) {
-      snprintf(ahtBuf, sizeof(ahtBuf), "T=%.1fC RH=%.1f%%", sample.tempC, sample.rh);
+    if (sample.dhtOk) {
+      snprintf(dhtBuf, sizeof(dhtBuf), "T=%.1fC RH=%.1f%%", sample.tempC, sample.rh);
     } else {
-      snprintf(ahtBuf, sizeof(ahtBuf), "AHT21=NO DATA(check sensor)");
+      snprintf(dhtBuf, sizeof(dhtBuf), "DHT11=NO DATA(check GPIO15)");
     }
 
     if (sample.dustOk) {
       snprintf(dustBuf, sizeof(dustBuf), "Dust=%5.1fug/m3(Vo=%.2fV/%umV)",
                sample.dustUgm3,
                sample.dustRawVo,
-               static_cast<unsigned>(gSensorDriver->getLastDustAdcMv()));
+               static_cast<unsigned>(gSensorDriver.getLastDustAdcMv()));
     } else {
       snprintf(dustBuf, sizeof(dustBuf), "Dust=NO DATA(Vo=%.2fV/%umV, check 5V/pin)",
                sample.dustRawVo,
-               static_cast<unsigned>(gSensorDriver->getLastDustAdcMv()));
+               static_cast<unsigned>(gSensorDriver.getLastDustAdcMv()));
     }
 
     char validTag[22];
-    if (!sample.valid && sample.ensOk && sample.warmupRemainingSec > 0) {
+    if (!sample.valid && sample.mhzOk && sample.warmupRemainingSec > 0) {
       snprintf(validTag, sizeof(validTag), "WARMUP(%3us)",
                static_cast<unsigned>(sample.warmupRemainingSec));
     } else {
@@ -129,16 +126,16 @@ static void Task_Sensor(void* pvParameters) {
 
     Serial.printf("[1Hz] %s | %s | %s | %s\n",
                   validTag,
-                  ensBuf,
+                  mhzBuf,
                   dustBuf,
-                  ahtBuf);
+                  dhtBuf);
 
     vTaskDelayUntil(&lastWakeTick, pdMS_TO_TICKS(SENSOR_PERIOD_MS));
   }
 }
 
 // =============================================================================
-// TASK 2: Task_Alert (Core 1, Priority 2 — Local Hysteresis, LEDs & Buzzer)
+// TASK 2: Task_Alert (Core 1, Priority 2 — Local Hysteresis & Indicator LEDs)
 // =============================================================================
 static void Task_Alert(void* pvParameters) {
   (void)pvParameters;
@@ -164,7 +161,7 @@ static void Task_Alert(void* pvParameters) {
 }
 
 // =============================================================================
-// TASK 3: Task_MQTT (Core 0, Priority 2 — Median Window, Wi-Fi/MQTT & LittleFS)
+// TASK 3: Task_MQTT (Core 0, Priority 2 — 2s Mean Window, Wi-Fi/MQTT & LittleFS)
 // =============================================================================
 static void Task_MQTT(void* pvParameters) {
   (void)pvParameters;
@@ -173,14 +170,12 @@ static void Task_MQTT(void* pvParameters) {
   float bufTemp[MQTT_PUBLISH_WINDOW_SAMPLES];
   float bufRh[MQTT_PUBLISH_WINDOW_SAMPLES];
   float bufEco2[MQTT_PUBLISH_WINDOW_SAMPLES];
-  float bufTvoc[MQTT_PUBLISH_WINDOW_SAMPLES];
   float bufDust[MQTT_PUBLISH_WINDOW_SAMPLES];
 
-  size_t cntAht   = 0;
-  size_t cntEns   = 0;
+  size_t cntDht   = 0;
+  size_t cntMhz   = 0;
   size_t cntDust  = 0;
   size_t cntValid = 0;
-  uint8_t maxAqi  = 1;
   uint16_t latestWarmupRem = 0;
   size_t collected = 0;
 
@@ -196,19 +191,17 @@ static void Task_MQTT(void* pvParameters) {
     }
 
     while (xQueueReceive(gMqttSampleQueue, &incoming, pdMS_TO_TICKS(50)) == pdTRUE) {
-      if (incoming.ahtOk) {
-        bufTemp[cntAht] = incoming.tempC;
-        bufRh[cntAht]   = incoming.rh;
-        cntAht++;
+      if (incoming.dhtOk && !isnan(incoming.tempC) && !isnan(incoming.rh)) {
+        bufTemp[cntDht] = incoming.tempC;
+        bufRh[cntDht]   = incoming.rh;
+        cntDht++;
       }
-      if (incoming.ensOk) {
-        bufEco2[cntEns] = incoming.eco2Ppm;
-        bufTvoc[cntEns] = incoming.tvocPpb;
-        if (incoming.aqiUba > maxAqi) maxAqi = incoming.aqiUba;
+      if (incoming.mhzOk && !isnan(incoming.eco2Ppm)) {
+        bufEco2[cntMhz] = incoming.eco2Ppm;
         latestWarmupRem = incoming.warmupRemainingSec;
-        cntEns++;
+        cntMhz++;
       }
-      if (incoming.dustOk) {
+      if (incoming.dustOk && !isnan(incoming.dustUgm3)) {
         bufDust[cntDust] = incoming.dustUgm3;
         cntDust++;
       }
@@ -216,11 +209,10 @@ static void Task_MQTT(void* pvParameters) {
       collected++;
 
       if (collected >= MQTT_PUBLISH_WINDOW_SAMPLES) {
-        // Tolerate momentary 1-sample glitch within the fast 2-second window
-        bool ahtOk  = (cntAht  > 0);
-        bool ensOk  = (cntEns  > 0);
+        bool dhtOk  = (cntDht  > 0);
+        bool mhzOk  = (cntMhz  > 0);
         bool dustOk = (cntDust > 0);
-        bool windowValid = (cntValid > 0) && (latestWarmupRem == 0) && ahtOk && ensOk && dustOk;
+        bool windowValid = (cntValid > 0) && (latestWarmupRem == 0) && dhtOk && mhzOk && dustOk;
 
         uint32_t epoch = gMqttManager.getUnixEpoch();
         uint32_t pktTs = (epoch > 0) ? epoch : (millis() / 1000);
@@ -233,39 +225,36 @@ static void Task_MQTT(void* pvParameters) {
             pktSeq,
             pktTs,
             windowValid,
-            ensOk,
-            ahtOk,
+            mhzOk,
+            dhtOk,
             dustOk,
             gMqttManager.getChipIdHex());
         doc["device_id"]      = DEVICE_ID;
         doc["ts"]             = pktTs;
         doc["fw"]             = FIRMWARE_VERSION;
         doc["valid"]          = windowValid;
-        doc["warmup_rem_s"]   = ensOk ? latestWarmupRem : 0;
-        doc["warmup_total_s"] = ENS160_WARMUP_SEC;
+        doc["warmup_rem_s"]   = mhzOk ? latestWarmupRem : 0;
+        doc["warmup_total_s"] = MHZ19C_WARMUP_SEC;
 
-        // Explicit per-sensor health object so Flutter displays "No data, check the sensor"
+        // Per-sensor hardware connection health object (no TVOC / ENS160 / AHT21)
         JsonObject sOk = doc["sensor_ok"].to<JsonObject>();
-        sOk["ens160"] = ensOk;
-        sOk["aht21"]  = ahtOk;
+        sOk["mhz19c"] = mhzOk;
+        sOk["dht11"]  = dhtOk;
         sOk["dust"]   = dustOk;
 
-        if (ahtOk) {
-          doc["temp_c"] = serialized(String(computeMean(bufTemp, cntAht), 2));
-          doc["rh"]     = serialized(String(computeMean(bufRh, cntAht), 2));
+        // Active 4 sensor features: temp_c (DHT11), rh (DHT11), eco2_ppm (MH-Z19C), dust_ugm3 (Sharp)
+        if (dhtOk) {
+          doc["temp_c"] = serialized(String(computeMean(bufTemp, cntDht), 2));
+          doc["rh"]     = serialized(String(computeMean(bufRh, cntDht), 2));
         } else {
           doc["temp_c"] = nullptr;
           doc["rh"]     = nullptr;
         }
 
-        if (ensOk) {
-          doc["eco2_ppm"] = serialized(String(computeMean(bufEco2, cntEns), 1));
-          doc["tvoc_ppb"] = serialized(String(computeMean(bufTvoc, cntEns), 1));
-          doc["aqi_uba"]  = maxAqi;
+        if (mhzOk) {
+          doc["eco2_ppm"] = serialized(String(computeMean(bufEco2, cntMhz), 1));
         } else {
           doc["eco2_ppm"] = nullptr;
-          doc["tvoc_ppb"] = nullptr;
-          doc["aqi_uba"]  = nullptr;
         }
 
         if (dustOk) {
@@ -281,11 +270,10 @@ static void Task_MQTT(void* pvParameters) {
         gMqttManager.publishTelemetryJson(payload);
 
         collected       = 0;
-        cntAht          = 0;
-        cntEns          = 0;
+        cntDht          = 0;
+        cntMhz          = 0;
         cntDust         = 0;
         cntValid        = 0;
-        maxAqi          = 1;
         latestWarmupRem = 0;
       }
     }
@@ -301,21 +289,20 @@ void setup() {
 
   Serial.println("\n=======================================================");
   Serial.printf(" IAQ FreeRTOS Node (%s) | Device: %s\n", FIRMWARE_VERSION, DEVICE_ID);
+  Serial.println(" Sensors: MH-Z19C(UART1 8/9) + DHT11(GPIO15) + Sharp(4/5)");
   Serial.println(" Commands: [C] Calibrate Dust Clean-Air | [S] Status");
   Serial.println("=======================================================");
 
-  gI2cMutex          = xSemaphoreCreateMutex();
   gAlertQueue        = xQueueCreate(4,  sizeof(SensorSample));
   gMqttSampleQueue   = xQueueCreate(16, sizeof(SensorSample));
   gAlertPublishQueue = xQueueCreate(8,  sizeof(AlertEventMsg));
 
-  if (!gI2cMutex || !gAlertQueue || !gMqttSampleQueue || !gAlertPublishQueue) {
-    Serial.println("[FATAL] Failed allocating FreeRTOS primitives!");
+  if (!gAlertQueue || !gMqttSampleQueue || !gAlertPublishQueue) {
+    Serial.println("[FATAL] Failed allocating FreeRTOS queues!");
     ESP.restart();
   }
 
-  gSensorDriver = new SensorDriver(gI2cMutex);
-  gSensorDriver->begin();
+  gSensorDriver.begin();
   gAlertManager.begin();
   gOfflineBuffer.begin();
   gMqttManager.begin();

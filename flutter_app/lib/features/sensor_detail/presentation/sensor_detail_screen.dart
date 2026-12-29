@@ -21,12 +21,8 @@ class SensorDetailScreen extends ConsumerWidget {
     switch (metric) {
       case SensorMetricType.eco2:
         return (cfg.eco2GoodMax, cfg.eco2ModerateMax);
-      case SensorMetricType.tvoc:
-        return (cfg.tvocGoodMax, cfg.tvocModerateMax);
       case SensorMetricType.dust:
         return (cfg.dustGoodMax, cfg.dustModerateMax);
-      case SensorMetricType.aqiUba:
-        return (cfg.aqiGoodMax.toDouble(), cfg.aqiModerateMax.toDouble());
       case SensorMetricType.temp:
       case SensorMetricType.rh:
         return (null, null);
@@ -110,11 +106,7 @@ class SensorDetailScreen extends ConsumerWidget {
                                   sensorMissing
                                       ? 'No data, check the sensor'
                                       : (currentVal != null
-                                          ? (metric == SensorMetricType.aqiUba ||
-                                                  metric ==
-                                                      SensorMetricType.eco2 ||
-                                                  metric ==
-                                                      SensorMetricType.tvoc
+                                          ? (metric == SensorMetricType.eco2
                                               ? currentVal.toStringAsFixed(0)
                                               : currentVal.toStringAsFixed(1))
                                           : '--'),

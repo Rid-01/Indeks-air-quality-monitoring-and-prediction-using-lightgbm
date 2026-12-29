@@ -34,13 +34,9 @@ class SensorMetricCard extends StatelessWidget {
   String get _shortSensorLabel {
     switch (metric) {
       case SensorMetricType.eco2:
-        return 'eCO2';
-      case SensorMetricType.tvoc:
-        return 'TVOC';
+        return 'CO2';
       case SensorMetricType.dust:
         return 'Dust';
-      case SensorMetricType.aqiUba:
-        return 'AQI';
       case SensorMetricType.temp:
         return 'Temp';
       case SensorMetricType.rh:

@@ -203,17 +203,13 @@ def create_app(start_background_workers: bool = True) -> FastAPI:
             if resolution == "hourly":
                 cat, _, _ = evaluate_iaq(
                     eco2_ppm=item["eco2_mean"],
-                    tvoc_ppb=item["tvoc_mean"],
                     dust_ugm3=item["dust_mean"],
-                    aqi_uba=item["aqi_uba_max"],
                     thresholds=thresholds,
                 )
             else:
                 cat, _, _ = evaluate_iaq(
                     eco2_ppm=item["eco2_ppm"],
-                    tvoc_ppb=item["tvoc_ppb"],
                     dust_ugm3=item["dust_ugm3"],
-                    aqi_uba=item["aqi_uba"],
                     thresholds=thresholds,
                 )
             item["category"] = cat
@@ -240,9 +236,7 @@ def create_app(start_background_workers: bool = True) -> FastAPI:
         thresholds = load_thresholds()
         overall_cat, per_param, triggers = evaluate_iaq(
             eco2_ppm=latest["eco2_ppm"],
-            tvoc_ppb=latest["tvoc_ppb"],
             dust_ugm3=latest["dust_ugm3"],
-            aqi_uba=latest["aqi_uba"],
             thresholds=thresholds,
         )
         age_sec = max(0, int(time.time()) - int(latest["ts"]))

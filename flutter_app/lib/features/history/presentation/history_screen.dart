@@ -80,13 +80,12 @@ class HistoryScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 10),
 
-              // Sensor parameter chips
+              // Sensor parameter chips (4 active features)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
                     SensorMetricType.eco2,
-                    SensorMetricType.tvoc,
                     SensorMetricType.dust,
                     SensorMetricType.temp,
                     SensorMetricType.rh,

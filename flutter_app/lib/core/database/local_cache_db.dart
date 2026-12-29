@@ -130,48 +130,57 @@ class _NativeDriftDb extends GeneratedDatabase {
       : super(executor ?? driftDatabase(name: 'iaq_local_cache_v1'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allTables => const [];
 
+  Future<void> _createV2Tables() async {
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS cached_history (
+        device_id TEXT NOT NULL,
+        resolution TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        temp_c REAL NOT NULL,
+        rh REAL NOT NULL,
+        eco2_ppm REAL NOT NULL,
+        dust_ugm3 REAL NOT NULL,
+        category TEXT NOT NULL,
+        PRIMARY KEY (device_id, resolution, ts)
+      );
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS cached_forecasts (
+        device_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    ''');
+    await customStatement('''
+      CREATE TABLE IF NOT EXISTS cached_alerts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL,
+        ts INTEGER NOT NULL,
+        category TEXT NOT NULL,
+        prev_category TEXT NOT NULL,
+        triggers_json TEXT NOT NULL,
+        message TEXT NOT NULL,
+        UNIQUE(device_id, ts, category)
+      );
+    ''');
+  }
+
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
-          await customStatement('''
-            CREATE TABLE IF NOT EXISTS cached_history (
-              device_id TEXT NOT NULL,
-              resolution TEXT NOT NULL,
-              ts INTEGER NOT NULL,
-              temp_c REAL NOT NULL,
-              rh REAL NOT NULL,
-              eco2_ppm REAL NOT NULL,
-              tvoc_ppb REAL NOT NULL,
-              dust_ugm3 REAL NOT NULL,
-              aqi_uba INTEGER NOT NULL,
-              category TEXT NOT NULL,
-              PRIMARY KEY (device_id, resolution, ts)
-            );
-          ''');
-          await customStatement('''
-            CREATE TABLE IF NOT EXISTS cached_forecasts (
-              device_id TEXT PRIMARY KEY,
-              payload_json TEXT NOT NULL,
-              updated_at INTEGER NOT NULL
-            );
-          ''');
-          await customStatement('''
-            CREATE TABLE IF NOT EXISTS cached_alerts (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              device_id TEXT NOT NULL,
-              ts INTEGER NOT NULL,
-              category TEXT NOT NULL,
-              prev_category TEXT NOT NULL,
-              triggers_json TEXT NOT NULL,
-              message TEXT NOT NULL,
-              UNIQUE(device_id, ts, category)
-            );
-          ''');
+          await _createV2Tables();
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await customStatement('DROP TABLE IF EXISTS cached_history;');
+            await customStatement('DROP TABLE IF EXISTS cached_forecasts;');
+            await _createV2Tables();
+          }
         },
       );
 
@@ -187,8 +196,8 @@ class _NativeDriftDb extends GeneratedDatabase {
           '''
           INSERT OR REPLACE INTO cached_history (
             device_id, resolution, ts, temp_c, rh,
-            eco2_ppm, tvoc_ppb, dust_ugm3, aqi_uba, category
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            eco2_ppm, dust_ugm3, category
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           ''',
           [
             deviceId,
@@ -197,9 +206,7 @@ class _NativeDriftDb extends GeneratedDatabase {
             p.tempC,
             p.rh,
             p.eco2Ppm,
-            p.tvocPpb,
             p.dustUgm3,
-            p.aqiUba,
             p.category.label,
           ],
         );
@@ -217,7 +224,7 @@ class _NativeDriftDb extends GeneratedDatabase {
     final rows = await customSelect(
       '''
       SELECT * FROM (
-        SELECT ts, temp_c, rh, eco2_ppm, tvoc_ppb, dust_ugm3, aqi_uba, category
+        SELECT ts, temp_c, rh, eco2_ppm, dust_ugm3, category
         FROM cached_history
         WHERE device_id = ? AND resolution = ? AND ts >= ?
         ORDER BY ts DESC
@@ -239,9 +246,7 @@ class _NativeDriftDb extends GeneratedDatabase {
             tempC: r.read<double>('temp_c'),
             rh: r.read<double>('rh'),
             eco2Ppm: r.read<double>('eco2_ppm'),
-            tvocPpb: r.read<double>('tvoc_ppb'),
             dustUgm3: r.read<double>('dust_ugm3'),
-            aqiUba: r.read<int>('aqi_uba'),
             category: IaqCategory.fromLabel(r.read<String>('category')),
           ),
         )

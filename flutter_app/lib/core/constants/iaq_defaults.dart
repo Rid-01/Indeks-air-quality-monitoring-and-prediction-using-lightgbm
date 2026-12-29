@@ -27,14 +27,8 @@ class IaqDefaults {
   static const double eco2GoodMax = 1000.0;
   static const double eco2ModerateMax = 1500.0;
 
-  static const double tvocGoodMax = 220.0;
-  static const double tvocModerateMax = 660.0;
-
   static const double dustGoodMax = 35.0;
   static const double dustModerateMax = 75.0;
-
-  static const int aqiGoodMax = 2;
-  static const int aqiModerateMax = 3;
 
   // MQTT Topic builders matching ESP32 firmware and Python AI Worker
   static String telemetryTopic(String prefix, String deviceId) =>

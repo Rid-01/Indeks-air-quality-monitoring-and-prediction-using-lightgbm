@@ -49,9 +49,7 @@ class ForecastNotifier extends StateNotifier<ForecastState> {
   }
 
   void selectMetric(SensorMetricType metric) {
-    if (metric == SensorMetricType.eco2 ||
-        metric == SensorMetricType.tvoc ||
-        metric == SensorMetricType.dust) {
+    if (metric == SensorMetricType.eco2 || metric == SensorMetricType.dust) {
       state = state.copyWith(selectedMetric: metric);
     }
   }
