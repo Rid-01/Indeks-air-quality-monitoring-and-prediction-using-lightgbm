@@ -17,6 +17,7 @@ Sistem pemantauan kualitas udara dalam ruangan (*Indoor Air Quality / IAQ*) seca
 9. [Aplikasi Mobile Flutter](#9-aplikasi-mobile-flutter)
 10. [Panduan Instalasi & Menjalankan Sistem](#10-panduan-instalasi--menjalankan-sistem)
 11. [Kalibrasi Baseline Sensor Debu Sharp](#11-kalibrasi-baseline-sensor-debu-sharp)
+12. [Lisensi](#12-lisensi)
 
 ---
 
@@ -86,6 +87,8 @@ Sistem pemantauan kualitas udara dalam ruangan (*Indoor Air Quality / IAQ*) seca
 ```text
 Indeks-air-quality-monitoring-and-prediction-using-lightgbm/
 ├── README.md                          # Dokumentasi utama proyek
+├── LICENSE                            # Lisensi MIT
+├── .gitignore                         # Aturan pengabaian file lokal & kredensial
 ├── esp32/                             # Firmware ESP32-S3 FreeRTOS (PlatformIO)
 │   ├── platformio.ini                 # Konfigurasi board esp32_master (ESP32-S3) & esp32_classic
 │   ├── include/
@@ -350,3 +353,9 @@ Setiap unit sensor optik Sharp GP2Y1010AU0F memiliki tegangan *offset* udara ber
 2. Buka **Serial Monitor** (`115200 baud`).
 3. Ketik huruf **`C`** lalu tekan Enter *(atau kirim payload `{"cmd":"calibrate_dust"}` ke topik `iaq_rido/esp32-01/cmd`)*.
 4. Firmware mengambil 40 sampel pulsa optik, menghitung rata-rata $V_{OC}$ udara bersih, dan menyimpannya ke NVS Flash (`Calibration saved to NVS!`).
+
+---
+
+## 12. Lisensi
+
+Proyek ini dilisensikan di bawah [MIT License](LICENSE).

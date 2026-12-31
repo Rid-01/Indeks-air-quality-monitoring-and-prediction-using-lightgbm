@@ -1,0 +1,17 @@
+# === OS & Editor ===
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# === Machine-Specific / Secrets ===
+esp32/include/secrets.h
+ai_model/ai_worker/.env
+flutter_app/android/local.properties
+flutter_app/android/.gradle/
+flutter_app/android/.kotlin/
